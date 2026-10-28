@@ -10,6 +10,8 @@ Las dos placas se comunican por **UART a 460800 baudios** con un protocolo de te
 > La versión autónoma original (todo en el ESP32, con Wi-Fi propio) sigue en [`ESP32_S3/`](ESP32_S3/) como respaldo.
 > La documentación técnica completa de esta versión está en [`RaspberryPi5/FUNCIONAMIENTO.md`](RaspberryPi5/FUNCIONAMIENTO.md).
 
+**¿Primera vez?** Ve directo a la [Guía paso a paso](#guía-paso-a-paso-del-repositorio-al-carrito-en-marcha).
+
 ---
 
 ## Características
@@ -100,8 +102,8 @@ La maniobra de giro pasa por `PARADA` (100 ms) → `AVANCE` (150 ms) → `CIEGO`
 
 ## Hardware
 
-- Raspberry Pi 5
-- ESP32-S3 DevKit
+- Raspberry Pi 5 con tarjeta microSD (16 GB o más)
+- ESP32-S3 DevKit (con dos puertos USB-C: "USB" y "UART"/"COM")
 - Driver de motores MX1508 / MX1616 y dos motores DC
 - 5 sensores IR digitales + 2 sensores IR analógicos (exteriores)
 - Sensor de color TCS34725 (I²C)
@@ -135,52 +137,329 @@ Ambas placas trabajan a 3,3 V y se conectan directamente.
 
 ---
 
-## Instalación
+## Guía paso a paso: del repositorio al carrito en marcha
 
-### ESP32-S3
+Sigue las partes en orden la primera vez. Para el uso diario basta con la [Parte 10](#parte-10-uso-diario-iniciar-y-detener-el-carrito).
 
-Requisitos: Arduino IDE con el **core ESP32 3.x** y la librería **Adafruit TCS34725**.
+Qué necesitas además del carrito:
+- Un PC con Windows, macOS o Linux y un cable USB-C **de datos** (algunos cables solo cargan).
+- Un lector de tarjetas microSD.
+- Una red Wi-Fi a la que se conecten tanto la Pi como el dispositivo (PC o móvil) desde el que abrirás el dashboard.
 
-1. Abre `ESP32_S3_Esclavo/ESP32_S3_Esclavo.ino`.
-2. Súbelo por el puerto **"USB"** del DevKit.
+### Parte 1. Descargar el proyecto en el PC
 
-O con `arduino-cli`:
+1. Descarga el repositorio, con Git:
+   ```
+   git clone https://github.com/AEspinosa01/Seguidor_de_Linea.git
+   ```
+   o desde GitHub con **Code → Download ZIP** y descomprímelo.
+2. Dentro tendrás las carpetas `ESP32_S3_Esclavo/` (va al ESP32) y `RaspberryPi5/` (va a la Pi).
+
+### Parte 2. Programar el ESP32-S3
+
+**2.1 Instalar el Arduino IDE y el soporte para ESP32** (solo la primera vez)
+
+1. Instala el [Arduino IDE 2](https://www.arduino.cc/en/software).
+2. Abre **Archivo → Preferencias** y en **URLs adicionales de gestor de tarjetas** pega:
+   ```
+   https://espressif.github.io/arduino-esp32/package_esp32_index.json
+   ```
+3. Abre **Herramientas → Placa → Gestor de tarjetas**, busca **esp32** (de *Espressif Systems*) e instala una versión **3.x**. La 2.x no sirve: el código usa funciones que solo existen en la 3.x.
+4. Abre **Herramientas → Gestionar bibliotecas**, busca **Adafruit TCS34725** e instálala. Cuando pregunte por las dependencias (Adafruit BusIO), elige **Instalar todo**.
+
+**2.2 Abrir y configurar el sketch**
+
+1. Abre `ESP32_S3_Esclavo/ESP32_S3_Esclavo.ino` con **Archivo → Abrir**.
+2. En **Herramientas** configura:
+   - **Placa**: `esp32` → **ESP32S3 Dev Module**.
+   - **USB CDC On Boot**: **Enabled** (recomendado: así los mensajes de depuración salen por el puerto USB y no viajan por el enlace con la Pi).
+   - El resto de opciones, por defecto.
+
+**2.3 Subir el programa**
+
+1. Si el ESP32 ya está cableado a la Pi, apaga la Pi o desconecta el cable de GPIO 44.
+   No es necesario si usas el puerto "USB", pero es lo más seguro la primera vez.
+2. Conecta el cable al puerto marcado **"USB"** del DevKit (no al "UART"/"COM").
+3. En **Herramientas → Puerto** elige el COM que aparece al conectarlo (en Windows suele mostrarse como *USB JTAG/serial debug unit*).
+4. Pulsa **Subir** (flecha →) y espera a ver **"Hard resetting via RTS pin..."** o **"Subida completada"**.
+5. Si falla con *"Failed to connect"* o el puerto no aparece: mantén pulsado **BOOT**, pulsa y suelta **RST**, suelta **BOOT** y vuelve a pulsar **Subir**. Al terminar, pulsa **RST** una vez.
+
+**2.4 Comprobar que funciona**
+
+1. El NeoPixel del ESP32 se queda en **naranja**: está esperando a la Pi. Es lo esperado.
+2. Opcional: abre **Herramientas → Monitor serie** a **115200** baudios y pulsa **RST**. Deberías ver:
+   ```
+   # -> Causa del último reinicio: RESET_EXTERNO (Botón EN/Reset presionado)
+   # -> Sensor TCS34725 detectado.
+   # -> Esperando órdenes de la Raspberry Pi...
+   ```
+   Si aparece `! ADVERTENCIA: TCS34725 no encontrado`, revisa el cableado del sensor de color (SDA 11, SCL 12). El carrito funciona igual, pero sin lectura de color.
+
+### Parte 3. Preparar la Raspberry Pi 5
+
+**3.1 Instalar el sistema operativo**
+
+1. Instala [Raspberry Pi Imager](https://www.raspberrypi.com/software/) en el PC y mete la microSD en el lector.
+2. Elige:
+   - **Dispositivo**: Raspberry Pi 5.
+   - **Sistema operativo**: Raspberry Pi OS (other) → **Raspberry Pi OS Lite (64-bit)**. No hace falta escritorio y así la Pi tiene menos carga.
+   - **Almacenamiento**: tu microSD.
+3. Cuando pregunte por la personalización, pulsa **Editar ajustes**:
+   - **General**: nombre de host `seguidor`, un usuario y contraseña (apúntalos), el Wi-Fi (SSID, contraseña y país) y la zona horaria.
+   - **Servicios**: activa **SSH** con autenticación por contraseña.
+4. Graba la tarjeta, métela en la Pi y enciéndela con su fuente. Espera 1–2 minutos al primer arranque.
+
+**3.2 Conectarse por SSH desde el PC**
+
+En una terminal del PC (PowerShell en Windows):
+```
+ssh <usuario>@seguidor.local
+```
+Responde `yes` la primera vez y escribe la contraseña. Si `seguidor.local` no responde, busca la IP de la Pi en la página de tu router y usa `ssh <usuario>@<IP>`.
+
+Todos los comandos de las partes 3 a 6 se escriben **en esta sesión SSH**, salvo que se indique lo contrario.
+
+**3.3 Instalar dependencias**
 
 ```
-arduino-cli compile --fqbn esp32:esp32:esp32s3 ESP32_S3_Esclavo
-arduino-cli upload  --fqbn esp32:esp32:esp32s3 -p <COMx> ESP32_S3_Esclavo
+sudo apt update
+sudo apt install -y python3-serial git
+sudo usermod -aG dialout $USER
+```
+El último comando da permiso a tu usuario para usar el puerto serie (se aplica tras reiniciar).
+
+**3.4 Activar la UART de los GPIO 14/15**
+
+1. Añade la línea que activa la UART0:
+   ```
+   echo "dtparam=uart0=on" | sudo tee -a /boot/firmware/config.txt
+   ```
+2. Desactiva la consola por puerto serie (si no, Linux escribiría en el enlace con el ESP32):
+   ```
+   sudo raspi-config
+   ```
+   **Interface Options → Serial Port**:
+   - *"Would you like a login shell to be accessible over serial?"* → **No**
+   - *"Would you like the serial port hardware to be enabled?"* → **Yes**
+
+   Sal con **Finish**.
+3. Reinicia:
+   ```
+   sudo reboot
+   ```
+4. Vuelve a conectarte por SSH y comprueba:
+   ```
+   ls -l /dev/ttyAMA0      # debe existir
+   groups                  # debe incluir "dialout"
+   ```
+
+### Parte 4. Pasar los archivos a la Raspberry Pi
+
+El programa vivirá en la carpeta `~/seguidor/` de la Pi. Elige **una** de estas opciones.
+
+**Opción A: clonar desde GitHub en la propia Pi** (en la sesión SSH)
+```
+git clone https://github.com/AEspinosa01/Seguidor_de_Linea.git ~/Seguidor_de_Linea
+cp -r ~/Seguidor_de_Linea/RaspberryPi5 ~/seguidor
+```
+Si el repositorio es privado, GitHub te pedirá usuario y un *token* de acceso en lugar de la contraseña; en ese caso suele ser más cómoda la opción B.
+
+**Opción B: copiar desde el PC con `scp`** (en una terminal **del PC**, dentro de la carpeta del proyecto)
+```
+scp -r RaspberryPi5 <usuario>@seguidor.local:seguidor
+```
+Esto crea `~/seguidor/` en la Pi con todo el contenido de `RaspberryPi5/`. Hazlo solo si `~/seguidor/` todavía no existe; si ya existe, `scp` crearía `~/seguidor/RaspberryPi5/` dentro.
+
+**Opción C: con interfaz gráfica**: usa [WinSCP](https://winscp.net/) (Windows) o FileZilla, conéctate por SFTP a `seguidor.local` con tu usuario y arrastra el contenido de `RaspberryPi5/` a una carpeta nueva `/home/<usuario>/seguidor/`.
+
+Comprueba en la Pi:
+```
+ls ~/seguidor
+# cerebro.py  dashboard.html  FUNCIONAMIENTO.md  seguidor.service
 ```
 
-Al arrancar, el NeoPixel queda en **naranja** hasta que la Pi toma el control.
+### Parte 5. Cablear el enlace y la alimentación
 
-### Raspberry Pi 5 (Raspberry Pi OS Bookworm)
+Hazlo con **todo apagado** (Pi, ESP32 y baterías desconectadas).
 
-1. Activa la UART en GPIO 14/15 añadiendo a `/boot/firmware/config.txt`:
-   ```
-   dtparam=uart0=on
-   ```
-   En `sudo raspi-config` → *Interface Options* → *Serial Port*: **No** a la consola serie, **Sí** al hardware serie. Reinicia y comprueba que existe `/dev/ttyAMA0`.
-2. Instala las dependencias y da permisos sobre el puerto serie:
-   ```
-   sudo apt install python3-serial
-   sudo usermod -aG dialout $USER
-   ```
-3. Copia la carpeta `RaspberryPi5/` a la Pi, por ejemplo a `~/seguidor/`.
-4. Prueba manual:
+1. Une los tres cables del enlace (ver [Enlace Pi ↔ ESP32](#enlace-pi--esp32)):
+   - Pin físico **8** de la Pi (GPIO 14, TX) → **GPIO 44** del ESP32.
+   - Pin físico **10** de la Pi (GPIO 15, RX) → **GPIO 43** del ESP32.
+   - Pin físico **6** de la Pi (GND) → **GND** del ESP32.
+
+   TX de una placa va siempre a RX de la otra. Usa cables cortos y alejados de los cables de los motores.
+2. Alimenta la Pi desde la batería con su **propio regulador de 5 V (3 A o más)** a su conector USB-C. No la alimentes desde el mismo regulador que los motores: los picos de corriente la reiniciarían. Si la Pi avisa de que la fuente no da 5 A, es normal y no afecta al carrito.
+3. Alimenta el ESP32 y el driver de motores como en el montaje original.
+4. Asegúrate de que las masas (GND) de la Pi, el ESP32 y el driver están unidas.
+5. **No conectes nada al puerto "UART"/"COM" del ESP32** mientras esté cableado a la Pi.
+
+### Parte 6. Primera prueba manual
+
+1. Enciende el carrito con las **ruedas en el aire** (ponlo sobre algo para que no toquen el suelo).
+2. En la sesión SSH, arranca el cerebro a mano en el puerto 8080:
    ```
    python3 ~/seguidor/cerebro.py --puerto 8080
    ```
-   Debe aparecer `-> Puerto serie /dev/ttyAMA0 abierto` y, al hablar el ESP32, `-> ESP32 conectado`. La URL del dashboard se imprime al arrancar.
-5. Arranque automático (edita antes el usuario y la ruta en `seguidor.service`):
+3. Deberías ver algo así:
+   ```
+   =============================================
+     CEREBRO DEL SEGUIDOR EN MARCHA
+     DASHBOARD: http://192.168.1.50:8080/
+   =============================================
+   -> Puerto serie /dev/ttyAMA0 abierto a 460800 baudios.
+   -> ESP32 conectado. Causa de su último reinicio: POWER_ON (...)
+   ```
+   El NeoPixel del ESP32 pasa de **naranja** a **rojo**: la Pi ha tomado el control.
+4. Abre en el navegador la dirección que aparece en `DASHBOARD:` y comprueba que **Enlace ESP32** dice **CONECTADO**.
+5. Detén la prueba con **Ctrl + C**.
+
+Si algo no sale como se describe, consulta [Solución de problemas](#solución-de-problemas).
+
+### Parte 7. Arranque automático al encender
+
+Así el cerebro arranca solo cada vez que se enciende la Pi, en el puerto 80.
+
+1. Ajusta el servicio a tu usuario y carpeta (el archivo trae `pi` y `/home/pi/seguidor`):
+   ```
+   sed -i "s/User=pi/User=$USER/; s#/home/pi/seguidor#$HOME/seguidor#g" ~/seguidor/seguidor.service
+   grep -E "User=|seguidor" ~/seguidor/seguidor.service
+   ```
+   Comprueba que `User=`, `WorkingDirectory=` y `ExecStart=` muestran tu usuario.
+2. Instálalo y actívalo:
    ```
    sudo cp ~/seguidor/seguidor.service /etc/systemd/system/
    sudo systemctl daemon-reload
    sudo systemctl enable --now seguidor
-   journalctl -u seguidor -f
    ```
-   El servicio puede usar el puerto 80 sin root gracias a `CAP_NET_BIND_SERVICE`, y se reinicia solo si falla.
+3. Comprueba que está en marcha:
+   ```
+   systemctl status seguidor          # debe decir "active (running)"
+   journalctl -u seguidor -n 20       # últimas líneas del log, con la URL del dashboard
+   ```
+4. Prueba un reinicio completo (`sudo reboot`): al volver, el NeoPixel debe pasar a rojo sin que hagas nada.
 
-Opciones de `cerebro.py`:
+A partir de aquí el servicio usa el puerto serie. Si alguna vez quieres volver a probar a mano (Parte 6), detenlo antes con `sudo systemctl stop seguidor`, y vuelve a arrancarlo después con `sudo systemctl start seguidor`.
+
+### Parte 8. Abrir el dashboard
+
+1. Conecta el PC o el móvil **a la misma red Wi-Fi** que la Pi.
+2. Abre `http://seguidor.local/`. Si no carga, usa la IP: la ves con `hostname -I` en la Pi o en el log (`journalctl -u seguidor -n 20`).
+3. En la parte superior verás:
+   - **Enlace ESP32**: debe decir **CONECTADO**.
+   - **Uptime** del ESP32 y de la Pi, que van subiendo.
+   - **Tramas erróneas (Pi / ESP32)**: unas pocas al arrancar son normales.
+   - **ESTADO: DETENIDO** y **PRÓXIMO GIRO: IZQUIERDA (DEFAULT)**.
+
+### Parte 9. Puesta a punto (la primera vez y al cambiar de pista)
+
+Haz todo con el carrito **DETENIDO** (NeoPixel rojo) salvo donde se indique.
+
+**9.1 Sensores digitales**
+
+1. Pon el carrito sobre la pista y desplázalo con la mano de lado a lado sobre la línea.
+2. En **Sensores en Vivo**, cada recuadro digital (L. IZQ, C. IZQ, CENTRO, C. DER, L. DER) se ilumina y marca `1` cuando su sensor ve la línea.
+3. Comprueba que se encienden **en orden de izquierda a derecha** según mueves el carrito. Si un sensor no se enciende nunca o siempre está encendido, ajusta la sensibilidad de su módulo (normalmente con su potenciómetro) o revisa su cable.
+
+**9.2 Sensores de memoria (analógicos) y umbral**
+
+1. Coloca el sensor **MEM. IZQ** sobre una marca de bifurcación y apunta el valor; luego sobre el suelo y apunta el otro. Repite con **MEM. DER**.
+2. Escribe en **Umbral Negro** un número intermedio entre ambos valores. El recuadro se ilumina cuando la lectura **baja** del umbral, que es cuando el carrito memoriza el giro.
+3. Pulsa **Guardar Ajustes en la Raspberry Pi**.
+
+**9.3 Sensor de color** (opcional)
+
+Pon el sensor sobre distintos colores. Si muestra **SATURADO (BAJAR LED)**, baja **Brillo TCS LED**; si siempre muestra **OSCURO / NEGRO**, súbelo. Guarda.
+
+**9.4 Comprobar el sentido de los motores** (con las ruedas en el aire)
+
+1. Pon valores suaves: **Velocidad Base** 80, **Kp** 10, **Ki** 0, **Kd** 0. Guarda.
+2. Pon una tira de la pista bajo el sensor **CENTRO** y pulsa **INICIAR**: las dos ruedas deben girar **hacia delante** a la misma velocidad.
+   - Si una rueda gira hacia atrás, intercambia los dos cables de ese motor en el driver.
+3. Mueve la línea bajo los sensores de la **izquierda**: la rueda **derecha** debe acelerar y la izquierda frenar (el carrito corrige hacia la línea). Con la línea a la derecha, al revés.
+   - Si ocurre lo contrario, los motores izquierdo y derecho están intercambiados en el driver.
+4. Pulsa **PARAR**.
+
+**9.5 Ajustar el PID en la pista**
+
+1. Pon el carrito en la pista con el sensor central sobre la línea, pulsa **INICIAR** y observa. Pulsa **PARAR** para cambiar valores y **Guardar** antes de volver a iniciar.
+2. Sube **Kp** poco a poco hasta que el carrito siga la línea, aunque oscile.
+3. Sube **Kd** para reducir la oscilación. Como referencia, los valores por defecto son Kp 20 y Kd 12.
+4. Si con la línea recta el carrito se va siempre hacia un lado, corrige con **Trim Balance** (positivo acelera la rueda izquierda). Usa **Ki** solo si el balance no basta.
+5. Ve subiendo **Velocidad Base** y reajusta Kp/Kd. Deja **Velocidad Máx** unos 40–60 puntos por encima de la base para que el PID tenga margen.
+6. Si la pista tiene intersecciones, pulsa **BIFURCACIONES** hasta que diga **ACTIVADAS** (este botón se guarda al momento).
+
+Los valores guardados quedan en `~/seguidor/config.json` y se conservan entre reinicios.
+
+> El formulario de ajustes carga los valores solo al abrir la página. Si el dashboard llevaba tiempo abierto o alguien cambió ajustes desde otro dispositivo, **recarga la página antes de guardar**: el botón Guardar envía todos los campos a la vez.
+
+### Parte 10. Uso diario: iniciar y detener el carrito
+
+1. **Encender**: conecta la batería / enciende el carrito. El NeoPixel se pone **naranja** (el ESP32 espera a la Pi).
+2. **Esperar a la Pi**: en 30–60 s la Pi arranca, el servicio toma el control y el NeoPixel pasa a **rojo** (conectado, detenido).
+3. **Abrir el dashboard** en `http://seguidor.local/` y comprobar **Enlace ESP32: CONECTADO**.
+4. **Colocar el carrito** sobre la línea, con el sensor central encima.
+5. **Revisar** que **BIFURCACIONES** está como quieres para esta pista.
+6. **INICIAR**: el NeoPixel se pone **verde** y el estado pasa a **CORRIENDO** (o **GIRANDO EN BIFURCACIÓN** durante un giro).
+7. **PARAR**: el carrito se detiene al instante, incluso en mitad de un giro. NeoPixel **rojo**.
+
+Comportamientos de seguridad que conviene conocer:
+- Si se reinicia el ESP32 o se corta el enlace, el carrito **se detiene solo** y hay que volver a pulsar **INICIAR**. Si el ESP32 se reinició, el dashboard muestra un banner rojo con la causa.
+- Si la Pi deja de mandar órdenes, el ESP32 para los motores en 200 ms y pone el NeoPixel en **naranja**.
+- Con el enlace caído, **INICIAR no hace nada**.
+- Si el carrito pierde la línea, sigue corrigiendo hacia el último lado donde la vio; si no la recupera, pulsa **PARAR**.
+
+### Parte 11. Apagar
+
+1. Pulsa **PARAR**.
+2. Apaga la Pi de forma ordenada para no dañar la microSD:
+   ```
+   ssh <usuario>@seguidor.local "sudo shutdown -h now"
+   ```
+   o pulsa una vez el botón de encendido de la Pi 5 (en Raspberry Pi OS Lite apaga directamente).
+3. Espera unos 10 s a que el LED verde de la Pi deje de parpadear y desconecta la batería.
+
+### Parte 12. Actualizar el código más adelante
+
+**ESP32**: repite la [Parte 2.3](#parte-2-programar-el-esp32-s3) por el puerto **"USB"**. Puede quedarse cableado a la Pi: la Pi detectará el reinicio, detendrá el carrito y le volverá a enviar la configuración.
+
+**Raspberry Pi** (en la sesión SSH), si usaste la opción A:
+```
+cd ~/Seguidor_de_Linea && git pull
+cp RaspberryPi5/cerebro.py RaspberryPi5/dashboard.html ~/seguidor/
+sudo systemctl restart seguidor
+```
+Si usaste la opción B, copia desde el PC solo los archivos cambiados:
+```
+scp RaspberryPi5/cerebro.py RaspberryPi5/dashboard.html <usuario>@seguidor.local:seguidor/
+```
+y luego, en la Pi, `sudo systemctl restart seguidor`.
+
+Copiar solo esos dos archivos conserva tu `config.json` (los ajustes) y el `seguidor.service` ya adaptado a tu usuario.
+
+### Solución de problemas
+
+| Síntoma | Causa probable y solución |
+|---|---|
+| El Arduino IDE no encuentra el puerto o falla la subida | Cable solo de carga, o estás en el puerto "UART". Usa un cable de datos en el puerto "USB" y el truco BOOT + RST de la Parte 2.3. |
+| Error de compilación con `analogWriteFrequency` o `neopixelWrite` | Tienes el core ESP32 2.x. Actualiza a 3.x en el gestor de tarjetas. |
+| `ssh: Could not resolve hostname seguidor.local` | Usa la IP de la Pi (página del router). Comprueba que el PC está en la misma red. |
+| `! No se pudo abrir /dev/ttyAMA0` | Falta `dtparam=uart0=on` o no reiniciaste (Parte 3.4). Si dice *Permission denied*, falta el grupo `dialout`: repite `sudo usermod -aG dialout $USER` y reinicia. |
+| `OSError: [Errno 98] Address already in use` al probar a mano | El servicio ya está corriendo. `sudo systemctl stop seguidor` antes de la prueba manual. |
+| `PermissionError` con el puerto 80 al probar a mano | Usa `--puerto 8080` en la prueba manual; el servicio sí tiene permiso para el 80. |
+| Enlace **SIN CONEXIÓN** y NeoPixel naranja | TX y RX sin cruzar, GND sin conectar, cable suelto o consola serie activa (Parte 3.4). Mira el log: `journalctl -u seguidor -f`. |
+| Las tramas erróneas suben sin parar | Ruido o mal contacto en el enlace: cables más cortos, lejos de los motores, GND común firme. |
+| El dashboard no carga | Mismo Wi-Fi que la Pi; `systemctl status seguidor` debe decir *active (running)*. |
+| **INICIAR** no hace nada | El enlace no está listo: revisa que diga CONECTADO. |
+| Una rueda gira hacia atrás | Intercambia los dos cables de ese motor en el driver (Parte 9.4). |
+| El carrito se aleja de la línea en vez de corregir | Motores izquierdo/derecho intercambiados, o sensores en orden incorrecto (Partes 9.1 y 9.4). |
+| Banner rojo con **BROWNOUT** | Caída de tensión en el ESP32 por los picos de los motores: revisa batería, regulador y masas. |
+| La Pi se reinicia cuando arrancan los motores | La Pi comparte regulador con los motores o la fuente es insuficiente (Parte 5, paso 2). |
+
+---
+
+## Referencia
+
+### Opciones de `cerebro.py`
 
 | Opción | Por defecto | Descripción |
 |---|---|---|
@@ -189,14 +468,11 @@ Opciones de `cerebro.py`:
 | `--puerto` | `80` | Puerto del dashboard |
 | `--config` | `config.json` junto al script | Archivo de parámetros |
 
----
-
-## Uso
-
-1. Enciende el robot y abre `http://<IP-de-la-Pi>/` en el navegador.
-2. Comprueba que **Enlace ESP32** indica CONECTADO y que los sensores responden al pasar el robot sobre la línea.
-3. Ajusta los parámetros y pulsa **Guardar Ajustes en la Raspberry Pi**.
-4. Pulsa **INICIAR** para arrancar y **PARAR** para detener (funciona también durante un giro).
+El ESP32 también se puede compilar y subir con `arduino-cli`:
+```
+arduino-cli compile --fqbn esp32:esp32:esp32s3 ESP32_S3_Esclavo
+arduino-cli upload  --fqbn esp32:esp32:esp32s3 -p <COMx> ESP32_S3_Esclavo
+```
 
 ### Parámetros ajustables
 
@@ -220,18 +496,7 @@ Opciones de `cerebro.py`:
 | `/estado` | GET | JSON con sensores, color, estado, parámetros y diagnóstico |
 | `/actualizar?param=valor&...` | POST | Cambia parámetros (query string). `activo=1/0` arranca o detiene el robot y no se guarda |
 
-### Guía rápida de ajuste
-
-1. Con el robot detenido, verifica cada sensor en el dashboard.
-2. Pon el **umbral** entre el valor de los sensores analógicos sobre la marca y fuera de ella.
-3. Empieza con `Ki = 0` y `Kd = 0` y sube **Kp** hasta que siga la línea aunque oscile.
-4. Sube **Kd** para reducir la oscilación.
-5. Si se desvía siempre hacia un lado, corrige primero con el **balance**; usa **Ki** solo si hace falta.
-6. Sube **vBase** poco a poco, reajustando el PID, y deja margen hasta **vMax**.
-
----
-
-## Protocolo serie
+### Protocolo serie
 
 Una trama por línea, a 460800 baudios 8N1, con checksum XOR estilo NMEA:
 
@@ -252,9 +517,7 @@ Las tramas con checksum incorrecto se descartan y se cuentan. Las líneas que em
 | Pi → ESP32 | `L,brillo` | Al conectar o cambiar `bTCS` | Brillo del LED del TCS |
 | Pi → ESP32 | `N,r,g,b` | Al cambiar de estado o `bNeo` | Color del NeoPixel |
 
----
-
-## LED de estado (NeoPixel)
+### LED de estado (NeoPixel)
 
 | Color | Significado |
 |---|---|
@@ -262,13 +525,10 @@ Las tramas con checksum incorrecto se descartan y se cuentan. Las líneas que em
 | 🔴 Rojo | Pi conectada, robot detenido |
 | 🟢 Verde | Robot en marcha |
 
----
-
-## Diagnóstico
+### Diagnóstico
 
 - **Reinicios del ESP32**: el dashboard muestra un banner rojo con la causa (`POWER_ON`, `RESET_EXTERNO`, `CRASH / PANIC`, `WATCHDOG`, `BROWNOUT`…). Un `BROWNOUT` suele indicar caídas de tensión por los picos de corriente de los motores.
 - **Tramas erróneas**: es normal que suban unas pocas en cada arranque del ESP32 (su ROM imprime el mensaje de arranque por la misma UART). Si suben de forma continua, revisa el cableado TX/RX/GND y aléjalo de los cables de los motores.
 - **Log de la Pi**: `journalctl -u seguidor -f` muestra conexiones, reinicios del ESP32 y pérdidas de enlace.
-- **Tras cualquier corte** del enlace o reinicio el robot queda detenido; hay que volver a pulsar INICIAR.
 
 Más detalles en [`RaspberryPi5/FUNCIONAMIENTO.md`](RaspberryPi5/FUNCIONAMIENTO.md).
