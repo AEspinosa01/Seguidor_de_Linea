@@ -1,0 +1,13 @@
+{
+  "permissions": {
+    "allow": [
+      "PowerShell(Get-Command *)",
+      "PowerShell(Get-Content *)",
+      "Bash(bash ~/.claude/statusline-command.sh)",
+      "Bash(echo \"exit=$?\")",
+      "Bash(command -v jq)",
+      "Read(//c/Users/User/AppData/Local/Arduino15//**)",
+      "Read(//c/Users/User/**)"
+    ]
+  }
+}

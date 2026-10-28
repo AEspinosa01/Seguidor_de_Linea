@@ -1,0 +1,21 @@
+# Servicio systemd del cerebro del seguidor de línea.
+# Cambia "pi" y /home/pi/seguidor por tu usuario y la carpeta donde copiaste RaspberryPi5/.
+# Instalación: ver FUNCIONAMIENTO.md, sección 3.
+
+[Unit]
+Description=Cerebro del seguidor de línea (Raspberry Pi 5 + ESP32-S3)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=pi
+SupplementaryGroups=dialout
+WorkingDirectory=/home/pi/seguidor
+ExecStart=/usr/bin/python3 -u /home/pi/seguidor/cerebro.py
+# Permite usar el puerto 80 sin ejecutar como root
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

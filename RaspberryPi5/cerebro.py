@@ -1,0 +1,687 @@
+#!/usr/bin/env python3
+# =====================================================================
+# CEREBRO DEL SEGUIDOR DE LÍNEA: PID + BIFURCACIONES + DASHBOARD + TRIM
+# Placa: Raspberry Pi 5 | Esclavo de sensores y actuadores: ESP32-S3
+# Toda la toma de decisiones vive aquí; el ESP32 solo lee sensores y
+# aplica las órdenes. Documentación: FUNCIONAMIENTO.md
+# =====================================================================
+
+import argparse
+import json
+import math
+import os
+import re
+import socket
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit
+
+import serial
+
+DIRECTORIO = os.path.dirname(os.path.abspath(__file__))
+
+# --- ENLACE CON EL ESP32-S3 ---
+PUERTO_SERIE   = "/dev/ttyAMA0"  # UART0 de la Pi 5 (GPIO 14/15) con dtparam=uart0=on
+BAUDIOS_ENLACE = 460800
+TIMEOUT_ENLACE = 0.5             # s sin tramas de sensores -> enlace perdido y robot detenido
+
+# --- SERVIDOR WEB Y PERSISTENCIA ---
+PUERTO_HTTP    = 80
+ARCHIVO_CONFIG = os.path.join(DIRECTORIO, "config.json")
+ARCHIVO_HTML   = os.path.join(DIRECTORIO, "dashboard.html")
+
+# --- TIEMPOS DE LA MANIOBRA DE GIRO (s) ---
+GIRO_PARADA       = 0.100  # Detenerse
+GIRO_AVANCE       = 0.150  # Avanzar recto para centrar el eje sobre el cruce
+GIRO_CIEGO        = 0.250  # Girar a ciegas para salir de la línea actual
+GIRO_BUSQUEDA_MAX = 2.0    # Seguir girando hasta que el centro vea línea
+
+# Valores por defecto (primer arranque o config.json borrado); los mismos que tenía la NVS
+PARAMETROS_POR_DEFECTO = {
+    "kp": 20.0,
+    "ki": 0.0,
+    "kd": 12.0,
+    "vBase": 110,
+    "vMax": 160,
+    "balance": 0,
+    "fPwm": 500,
+    "giros": False,
+    "umbral": 2000,
+    "bNeo": 255,
+    "bTCS": 180,
+}
+
+
+def constrain(valor, minimo, maximo):
+    return max(minimo, min(maximo, valor))
+
+
+# Equivalentes a String::toInt() / toFloat() de Arduino: leen el número del
+# principio del texto y devuelven 0 si no hay ninguno
+_ENTERO = re.compile(r"\s*[-+]?\d+")
+_REAL = re.compile(r"\s*[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?")
+
+
+def aEntero(texto):
+    m = _ENTERO.match(texto)
+    return int(m.group()) if m else 0
+
+
+def aReal(texto):
+    m = _REAL.match(texto)
+    valor = float(m.group()) if m else 0.0
+    return valor if math.isfinite(valor) else 0.0
+
+
+# =====================================================================
+# PROTOCOLO CON EL ESP32
+# Cada trama es una línea "<cuerpo>*<XX>\n", con XX = XOR de los bytes
+# del cuerpo en hexadecimal (como NMEA).
+# =====================================================================
+
+def checksum(cuerpo):
+    suma = 0
+    for byte in cuerpo:
+        suma ^= byte
+    return suma
+
+
+def armarTrama(cuerpo):
+    datos = cuerpo.encode()
+    return datos + b"*%02X\n" % checksum(datos)
+
+
+def verificarTrama(linea):
+    """Devuelve el cuerpo de la trama como texto, o None si el checksum no cuadra."""
+    pos = linea.rfind(b"*")
+    if pos < 0 or len(linea) - pos != 3:
+        return None
+    try:
+        recibida = int(linea[pos + 1:], 16)
+    except ValueError:
+        return None
+    cuerpo = linea[:pos]
+    if checksum(cuerpo) != recibida:
+        return None
+    return cuerpo.decode("utf-8", "replace")
+
+
+# =====================================================================
+# CEREBRO: ESTADO, CONTROL Y PARÁMETROS
+# Todos los métodos que tocan el estado se llaman con self.lock tomado.
+# =====================================================================
+
+class Cerebro:
+    def __init__(self, archivoConfig):
+        self.lock = threading.Lock()
+        self.archivoConfig = archivoConfig
+        self.inicio = time.monotonic()
+
+        # --- VARIABLES DE CONTROL E ILUMINACIÓN ---
+        self.robotActivo = False
+        self.velocidadBase = 170
+        self.velocidadMax = 200
+        self.balanceMotores = 0  # Compensación L/R (-100 a 100)
+
+        self.Kp = 0.0
+        self.Ki = 0.0
+        self.Kd = 0.0
+
+        self.frecuenciaPWM = 16000
+        self.brilloNeoPixel = 255
+        self.brilloLED_TCS = 1
+
+        # --- VARIABLES DE GIRO Y MEMORIA ---
+        self.girosHabilitados = False
+        self.umbralGiro = 2000
+        self.direccionProximoGiro = -1
+
+        self.error = 0
+        self.ultimoError = 0
+        self.integral = 0.0
+        self.derivativa = 0.0
+        self.correccionPID = 0.0
+
+        self.lecturasIR = [0, 0, 0, 0, 0, 0, 0]
+
+        # --- SENSOR DE COLOR (lecturas crudas que manda el ESP32) ---
+        self.rgbR = self.rgbG = self.rgbB = self.rgbC = 0
+        self.colorDetectado = "NINGUNO"
+
+        # --- MANIOBRA DE GIRO (máquina de estados no bloqueante) ---
+        self.faseGiro = None  # None, "PARADA", "AVANCE", "CIEGO" o "BUSQUEDA"
+        self.inicioFase = 0.0
+        self.direccionGiro = -1
+
+        # --- ESTADO DEL ESP32 Y DEL ENLACE ---
+        self.esp32Detectado = False
+        self.ultimaTramaSensores = None
+        self.causaReinicioStr = ""
+        self.uptimeESP = 0
+        self.tcsConectado = False
+        self.erroresESP = 0       # Tramas malas que recibió el ESP32
+        self.tramasErroneas = 0   # Tramas malas que recibió la Pi
+        self.comandosPendientes = []
+
+        # Los valores de arriba no son los reales: cargarParametros() los reemplaza
+        self.cargarParametros()
+
+    # -----------------------------------------------------------------
+    # Persistencia (sustituye a la NVS del firmware original)
+    # -----------------------------------------------------------------
+
+    def cargarParametros(self):
+        datos = {}
+        try:
+            with open(self.archivoConfig, encoding="utf-8") as f:
+                datos = json.load(f)
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError) as e:
+            print(f"! {self.archivoConfig} ilegible ({e}); se usan los valores por defecto.")
+        if not isinstance(datos, dict):
+            datos = {}
+
+        def leer(clave, tipo):
+            try:
+                return tipo(datos[clave])
+            except (KeyError, TypeError, ValueError):
+                return PARAMETROS_POR_DEFECTO[clave]
+
+        self.Kp = leer("kp", float)
+        self.Ki = leer("ki", float)
+        self.Kd = leer("kd", float)
+        self.velocidadBase = leer("vBase", int)
+        self.velocidadMax = leer("vMax", int)
+        self.balanceMotores = leer("balance", int)
+        self.frecuenciaPWM = leer("fPwm", int)
+        self.girosHabilitados = leer("giros", bool)
+        self.umbralGiro = leer("umbral", int)
+        self.brilloNeoPixel = leer("bNeo", int)
+        self.brilloLED_TCS = leer("bTCS", int)
+
+    def guardarParametros(self):
+        datos = {
+            "kp": self.Kp,
+            "ki": self.Ki,
+            "kd": self.Kd,
+            "vBase": self.velocidadBase,
+            "vMax": self.velocidadMax,
+            "balance": self.balanceMotores,
+            "fPwm": self.frecuenciaPWM,
+            "giros": self.girosHabilitados,
+            "umbral": self.umbralGiro,
+            "bNeo": self.brilloNeoPixel,
+            "bTCS": self.brilloLED_TCS,
+        }
+        # Escritura atómica: un corte de corriente no deja el archivo a medias
+        temporal = self.archivoConfig + ".tmp"
+        try:
+            with open(temporal, "w", encoding="utf-8") as f:
+                json.dump(datos, f, indent=2)
+            os.replace(temporal, self.archivoConfig)
+        except OSError as e:
+            print(f"! No se pudo guardar {self.archivoConfig}: {e}")
+
+    # -----------------------------------------------------------------
+    # Órdenes al ESP32
+    # -----------------------------------------------------------------
+
+    def encolar(self, cuerpo):
+        self.comandosPendientes.append(armarTrama(cuerpo))
+
+    def actualizarLEDEstado(self):
+        if self.robotActivo:
+            self.encolar(f"N,0,{self.brilloNeoPixel},0")
+        else:
+            self.encolar(f"N,{self.brilloNeoPixel},0,0")
+
+    def enviarConfiguracionESP(self):
+        self.encolar(f"F,{self.frecuenciaPWM}")
+        self.encolar(f"L,{self.brilloLED_TCS}")
+        self.actualizarLEDEstado()
+
+    def detenerRobot(self):
+        self.robotActivo = False
+        self.faseGiro = None
+        self.actualizarLEDEstado()
+
+    def enlaceListo(self):
+        return self.esp32Detectado and self.ultimaTramaSensores is not None
+
+    # -----------------------------------------------------------------
+    # Tramas que llegan del ESP32
+    # -----------------------------------------------------------------
+
+    def procesarLinea(self, linea, ahora):
+        """Devuelve (pwmIzq, pwmDer) si la línea era una trama de sensores."""
+        linea = bytes(linea).strip()
+        if not linea:
+            return None
+        if linea.startswith(b"#"):
+            print("[ESP32]", linea[1:].decode("utf-8", "replace").strip())
+            return None
+
+        cuerpo = verificarTrama(linea)
+        with self.lock:
+            if cuerpo is None:
+                self.tramasErroneas += 1
+                return None
+            try:
+                return self.interpretarTrama(cuerpo, ahora)
+            except ValueError:
+                self.tramasErroneas += 1
+                return None
+
+    def interpretarTrama(self, cuerpo, ahora):
+        tipo = cuerpo[:1]
+
+        if tipo == "S":  # S,ext0,lat1,cIzq2,centro3,cDer4,lat5,ext6
+            campos = cuerpo.split(",")
+            if len(campos) != 8:
+                raise ValueError(cuerpo)
+            self.lecturasIR = [int(c) for c in campos[1:]]
+            self.ultimaTramaSensores = ahora
+            return self.pasoControl(ahora)
+
+        if tipo == "C":  # C,r,g,b,c
+            campos = cuerpo.split(",")
+            if len(campos) != 5:
+                raise ValueError(cuerpo)
+            self.rgbR, self.rgbG, self.rgbB, self.rgbC = (int(c) for c in campos[1:])
+            self.colorDetectado = identificarColor(self.rgbR, self.rgbG, self.rgbB, self.rgbC)
+            return None
+
+        if tipo in ("H", "I"):  # H|I,uptime,tcs,errores,causa
+            campos = cuerpo.split(",", 4)
+            if len(campos) != 5:
+                raise ValueError(cuerpo)
+            uptime = int(campos[1])
+            reinicio = tipo == "H" or (self.esp32Detectado and uptime < self.uptimeESP)
+            if reinicio and self.esp32Detectado:
+                print(f"! REINICIO DEL ESP32 DETECTADO: {campos[4]}")
+            if reinicio or not self.esp32Detectado:
+                # (Re)conexión: el robot siempre arranca detenido y el ESP32 recibe la configuración
+                self.esp32Detectado = True
+                self.robotActivo = False
+                self.faseGiro = None
+                self.enviarConfiguracionESP()
+                print(f"-> ESP32 conectado. Causa de su último reinicio: {campos[4]}")
+            self.uptimeESP = uptime
+            self.tcsConectado = campos[2] == "1"
+            self.erroresESP = int(campos[3])
+            self.causaReinicioStr = campos[4]
+            return None
+
+        raise ValueError(cuerpo)
+
+    def vigilarEnlace(self, ahora):
+        if self.ultimaTramaSensores is not None and ahora - self.ultimaTramaSensores > TIMEOUT_ENLACE:
+            self.ultimaTramaSensores = None
+            self.esp32Detectado = False  # Al volver se reenvía la configuración
+            self.detenerRobot()
+            print("! Enlace con el ESP32 perdido: robot detenido.")
+
+    def enlacePerdido(self):
+        self.ultimaTramaSensores = None
+        self.esp32Detectado = False
+        self.comandosPendientes.clear()
+        self.robotActivo = False
+        self.faseGiro = None
+
+    def tomarSalida(self, motores, ahora):
+        """Bytes a escribir en el puerto: la orden de motores primero y luego lo pendiente."""
+        with self.lock:
+            self.vigilarEnlace(ahora)
+            salida = b""
+            if motores is not None:
+                salida += armarTrama("M,%d,%d" % motores)
+            salida += b"".join(self.comandosPendientes)
+            self.comandosPendientes.clear()
+            return salida
+
+    # -----------------------------------------------------------------
+    # Control: se ejecuta una vez por cada trama S (cada 10 ms)
+    # -----------------------------------------------------------------
+
+    def pasoControl(self, ahora):
+        extIzq, irLatIzq, irCentIzq, irCentro, irCentDer, irLatDer, extDer = self.lecturasIR
+
+        if not self.robotActivo:
+            self.faseGiro = None
+            return self.moverMotores(0, 0)
+
+        if self.faseGiro is not None:
+            return self.avanzarGiro(irCentro, ahora)
+
+        if extIzq < self.umbralGiro:
+            self.direccionProximoGiro = -1
+        if extDer < self.umbralGiro:
+            self.direccionProximoGiro = 1
+
+        interseccionDetectada = irLatIzq == 1 and irLatDer == 1
+
+        if self.girosHabilitados and interseccionDetectada:
+            self.iniciarGiro(self.direccionProximoGiro, ahora)
+            self.direccionProximoGiro = -1
+            return self.avanzarGiro(irCentro, ahora)
+
+        self.error = self.calcularError(irLatIzq, irCentIzq, irCentro, irCentDer, irLatDer)
+
+        self.integral = constrain(self.integral + self.error, -50, 50)
+        self.derivativa = self.error - self.ultimoError
+
+        self.correccionPID = (self.Kp * self.error) + (self.Ki * self.integral) + (self.Kd * self.derivativa)
+        self.ultimoError = self.error
+
+        baseIzq = self.velocidadBase + self.balanceMotores
+        baseDer = self.velocidadBase - self.balanceMotores
+
+        velIzq = int(baseIzq + self.correccionPID)
+        velDer = int(baseDer - self.correccionPID)
+
+        return self.moverMotores(velIzq, velDer)
+
+    # Promedio ponderado: da -4..4 igual que la tabla de patrones original,
+    # pero también cubre patrones que antes caían en 0 (ej. 1 1 1 0 0 -> -2)
+    def calcularError(self, latIzq, cIzq, centro, cDer, latDer):
+        activos = latIzq + cIzq + centro + cDer + latDer
+        if activos == 0:
+            return self.ultimoError  # Línea perdida
+
+        suma = (-4 * latIzq) + (-2 * cIzq) + (2 * cDer) + (4 * latDer)
+        return int(suma / activos)  # Trunca hacia 0 como la división entera de C
+
+    def moverMotores(self, pwmIzq, pwmDer):
+        pwmIzq = constrain(pwmIzq, -self.velocidadMax, self.velocidadMax)
+        pwmDer = constrain(pwmDer, -self.velocidadMax, self.velocidadMax)
+        return pwmIzq, pwmDer
+
+    # La maniobra de giro original (bloqueante, con delay) como máquina de
+    # estados: avanza una vez por trama, así el dashboard y PARAR siguen funcionando
+    def iniciarGiro(self, direccion, ahora):
+        self.direccionGiro = direccion
+        self.faseGiro = "PARADA"
+        self.inicioFase = ahora
+
+    def avanzarGiro(self, centro, ahora):
+        # inicioFase avanza lo que dura cada fase, así no se acumula el retraso de las tramas
+        if self.faseGiro == "PARADA" and ahora - self.inicioFase >= GIRO_PARADA:
+            self.faseGiro, self.inicioFase = "AVANCE", self.inicioFase + GIRO_PARADA
+        if self.faseGiro == "AVANCE" and ahora - self.inicioFase >= GIRO_AVANCE:
+            self.faseGiro, self.inicioFase = "CIEGO", self.inicioFase + GIRO_AVANCE
+        if self.faseGiro == "CIEGO" and ahora - self.inicioFase >= GIRO_CIEGO:
+            self.faseGiro, self.inicioFase = "BUSQUEDA", self.inicioFase + GIRO_CIEGO
+        if self.faseGiro == "BUSQUEDA" and (centro == 1 or ahora - self.inicioFase >= GIRO_BUSQUEDA_MAX):
+            self.faseGiro = None
+            self.ultimoError = 0
+            self.integral = 0
+            return self.moverMotores(0, 0)
+
+        if self.faseGiro == "PARADA":
+            return self.moverMotores(0, 0)
+        if self.faseGiro == "AVANCE":
+            return self.moverMotores(self.velocidadBase, self.velocidadBase)
+        if self.direccionGiro == -1:
+            return self.moverMotores(-self.velocidadBase, self.velocidadBase)
+        return self.moverMotores(self.velocidadBase, -self.velocidadBase)
+
+    # -----------------------------------------------------------------
+    # Dashboard
+    # -----------------------------------------------------------------
+
+    def estado(self):
+        with self.lock:
+            return {
+                "ir": list(self.lecturasIR),
+                "rgb": {"r": self.rgbR, "g": self.rgbG, "b": self.rgbB, "c": self.rgbC},
+                "color": self.colorDetectado,
+                "activo": self.robotActivo,
+                "giros": self.girosHabilitados,
+                "umbral": self.umbralGiro,
+                "proxGiro": self.direccionProximoGiro,
+                "girando": self.faseGiro is not None,
+                "kp": self.Kp,
+                "ki": self.Ki,
+                "kd": self.Kd,
+                "vBase": self.velocidadBase,
+                "vMax": self.velocidadMax,
+                "balance": self.balanceMotores,
+                "fPwm": self.frecuenciaPWM,
+                "bNeo": self.brilloNeoPixel,
+                "bTCS": self.brilloLED_TCS,
+                "causaRst": self.causaReinicioStr or "SIN DATOS DEL ESP32",
+                "uptime": self.uptimeESP,
+                "enlace": self.enlaceListo(),
+                "tcs": self.tcsConectado,
+                "tramasMalasPi": self.tramasErroneas,
+                "tramasMalasESP": self.erroresESP,
+                "uptimePi": int(time.monotonic() - self.inicio),
+            }
+
+    def actualizar(self, args):
+        with self.lock:
+            huboCambioParametros = False
+
+            if "activo" in args:
+                nuevoEstado = aEntero(args["activo"]) == 1 and self.enlaceListo()
+                if nuevoEstado and not self.robotActivo:
+                    # Arranque limpio: descarta el estado PID de la carrera anterior
+                    self.error = 0
+                    self.ultimoError = 0
+                    self.integral = 0
+                    self.derivativa = 0
+                self.robotActivo = nuevoEstado
+                if not nuevoEstado:
+                    self.faseGiro = None
+                self.actualizarLEDEstado()
+            if "giros" in args:
+                self.girosHabilitados = aEntero(args["giros"]) == 1
+                huboCambioParametros = True
+            if "umbral" in args:
+                self.umbralGiro = constrain(aEntero(args["umbral"]), 0, 4095)
+                huboCambioParametros = True
+            if "kp" in args:
+                self.Kp = aReal(args["kp"])
+                huboCambioParametros = True
+            if "ki" in args:
+                self.Ki = aReal(args["ki"])
+                huboCambioParametros = True
+            if "kd" in args:
+                self.Kd = aReal(args["kd"])
+                huboCambioParametros = True
+            if "vBase" in args:
+                self.velocidadBase = constrain(aEntero(args["vBase"]), 0, 255)
+                huboCambioParametros = True
+            if "vMax" in args:
+                self.velocidadMax = constrain(aEntero(args["vMax"]), 0, 255)
+                huboCambioParametros = True
+            if "balance" in args:
+                self.balanceMotores = constrain(aEntero(args["balance"]), -100, 100)
+                huboCambioParametros = True
+
+            if "fPwm" in args:
+                self.frecuenciaPWM = constrain(aEntero(args["fPwm"]), 100, 40000)
+                self.encolar(f"F,{self.frecuenciaPWM}")
+                huboCambioParametros = True
+
+            if "bNeo" in args:
+                self.brilloNeoPixel = constrain(aEntero(args["bNeo"]), 0, 255)
+                self.actualizarLEDEstado()
+                huboCambioParametros = True
+            if "bTCS" in args:
+                self.brilloLED_TCS = constrain(aEntero(args["bTCS"]), 0, 255)
+                self.encolar(f"L,{self.brilloLED_TCS}")
+                huboCambioParametros = True
+
+            if huboCambioParametros:
+                self.guardarParametros()
+
+
+# =====================================================================
+# CLASIFICACIÓN DE COLOR
+# =====================================================================
+
+def identificarColor(r, g, b, c):
+    if c < 150:
+        return "OSCURO / NEGRO"
+    if c > 9800:
+        return "SATURADO (BAJAR LED)"
+
+    total = float(r + g + b)
+    if total == 0:
+        return "DESCONOCIDO"
+
+    normR = r / total
+    normG = g / total
+    normB = b / total
+
+    if normR > 0.42 and normG < 0.35:
+        return "ROJO"
+    if normG > normB and (normG - normB) > 0.05:
+        return "VERDE"
+    if normB >= normG or (normB - normG) > -0.05:
+        if normB > 0.32:
+            return "AZUL"
+
+    return "BLANCO / OTRO"
+
+
+# =====================================================================
+# HILO DEL ENLACE SERIE
+# El ESP32 marca el ritmo: cada trama S produce una orden M de vuelta.
+# =====================================================================
+
+def bucleEnlace(cerebro, puerto, baudios):
+    avisado = False
+    while True:
+        ser = serial.Serial()
+        ser.port = puerto
+        ser.baudrate = baudios
+        ser.timeout = 0.05
+        ser.dtr = False  # Si el enlace es por USB, evita reiniciar el ESP32 al abrir el puerto
+        ser.rts = False
+        try:
+            ser.open()
+        except (serial.SerialException, OSError) as e:
+            if not avisado:
+                print(f"! No se pudo abrir {puerto}: {e}. Reintentando...")
+                avisado = True
+            time.sleep(2)
+            continue
+
+        avisado = False
+        print(f"-> Puerto serie {puerto} abierto a {baudios} baudios.")
+        pendiente = bytearray()
+        try:
+            while True:
+                datos = ser.read(ser.in_waiting or 1)
+                ahora = time.monotonic()
+                motores = None
+                if datos:
+                    pendiente += datos
+                    *lineas, resto = pendiente.split(b"\n")
+                    pendiente = resto if len(resto) < 256 else bytearray()
+                    # Si se acumularon varias tramas S, todas actualizan el PID
+                    # pero solo se envía la orden de la más reciente
+                    for linea in lineas:
+                        resultado = cerebro.procesarLinea(linea, ahora)
+                        if resultado is not None:
+                            motores = resultado
+                salida = cerebro.tomarSalida(motores, ahora)
+                if salida:
+                    ser.write(salida)
+        except (serial.SerialException, OSError) as e:
+            print(f"! Error en el puerto serie: {e}")
+            with cerebro.lock:
+                cerebro.enlacePerdido()
+            ser.close()
+            time.sleep(1)
+
+
+# =====================================================================
+# SERVIDOR WEB
+# =====================================================================
+
+class ManejadorHTTP(BaseHTTPRequestHandler):
+    cerebro = None
+    html = b""
+
+    def responder(self, codigo, tipo, cuerpo):
+        self.send_response(codigo)
+        self.send_header("Content-Type", tipo)
+        self.send_header("Content-Length", str(len(cuerpo)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(cuerpo)
+
+    def do_GET(self):
+        ruta = urlsplit(self.path).path
+        if ruta == "/":
+            self.responder(200, "text/html; charset=utf-8", self.html)
+        elif ruta == "/estado":
+            self.responder(200, "application/json", json.dumps(self.cerebro.estado()).encode())
+        else:
+            self.responder(404, "text/plain", b"No encontrado")
+
+    def do_POST(self):
+        partes = urlsplit(self.path)
+        largo = int(self.headers.get("Content-Length") or 0)
+        if largo:
+            self.rfile.read(largo)
+        if partes.path != "/actualizar":
+            self.responder(404, "text/plain", b"No encontrado")
+            return
+        args = {clave: valores[0] for clave, valores in parse_qs(partes.query, keep_blank_values=True).items()}
+        self.cerebro.actualizar(args)
+        self.responder(200, "text/plain", b"OK")
+
+    def log_message(self, formato, *args):
+        pass  # El dashboard consulta cada 500 ms: no llenar el log
+
+
+def obtenerIP():
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("8.8.8.8", 80))  # No envía nada; solo elige la interfaz de salida
+        return s.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"
+    finally:
+        s.close()
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Cerebro del seguidor de línea (Raspberry Pi 5 + ESP32-S3)")
+    parser.add_argument("--serie", default=PUERTO_SERIE, help=f"Puerto serie del ESP32 (por defecto {PUERTO_SERIE})")
+    parser.add_argument("--baudios", type=int, default=BAUDIOS_ENLACE, help=f"Velocidad del enlace (por defecto {BAUDIOS_ENLACE})")
+    parser.add_argument("--puerto", type=int, default=PUERTO_HTTP, help=f"Puerto del dashboard (por defecto {PUERTO_HTTP})")
+    parser.add_argument("--config", default=ARCHIVO_CONFIG, help="Archivo de parámetros")
+    opciones = parser.parse_args()
+
+    cerebro = Cerebro(opciones.config)
+
+    with open(ARCHIVO_HTML, "rb") as f:
+        ManejadorHTTP.html = f.read()
+    ManejadorHTTP.cerebro = cerebro
+
+    servidor = ThreadingHTTPServer(("0.0.0.0", opciones.puerto), ManejadorHTTP)
+    servidor.daemon_threads = True
+
+    threading.Thread(target=bucleEnlace, args=(cerebro, opciones.serie, opciones.baudios), daemon=True).start()
+
+    sufijo = "" if opciones.puerto == 80 else f":{opciones.puerto}"
+    print("=============================================")
+    print("  CEREBRO DEL SEGUIDOR EN MARCHA")
+    print(f"  DASHBOARD: http://{obtenerIP()}{sufijo}/")
+    print("=============================================")
+
+    try:
+        servidor.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

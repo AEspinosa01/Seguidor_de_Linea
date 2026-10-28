@@ -1,0 +1,387 @@
+# Seguidor de Línea PID — Raspberry Pi 5 (cerebro) + ESP32-S3 (actuadores)
+
+Documentación de la versión con dos placas:
+
+- [cerebro.py](cerebro.py) y [dashboard.html](dashboard.html): corren en la **Raspberry Pi 5** y toman **todas** las decisiones.
+- [../ESP32_S3_Esclavo/ESP32_S3_Esclavo.ino](../ESP32_S3_Esclavo/ESP32_S3_Esclavo.ino): corre en el **ESP32-S3**, lee los sensores y mueve los actuadores.
+
+La versión autónoma original (todo en el ESP32) sigue intacta en [../ESP32_S3/](../ESP32_S3/) por si hace falta volver a ella.
+
+---
+
+## 1. Reparto de tareas
+
+| Raspberry Pi 5 (cerebro) | ESP32-S3 (esclavo) |
+|---|---|
+| PID: error, integral, derivada, corrección | Lee los 7 IR cada 10 ms y los envía |
+| Trim de motores y límite `velocidadMax` | Lee el TCS34725 cada 100 ms y envía R, G, B y Clear |
+| Memoria de bifurcaciones y maniobra de giro | Aplica las velocidades que ordena la Pi (PWM a los motores) |
+| Clasificación de color | Aplica la frecuencia PWM, el brillo del LED del TCS y el color del NeoPixel |
+| Color del LED de estado | Informa de su causa de reinicio, uptime y errores |
+| Dashboard web y persistencia de parámetros | **Failsafe**: para los motores si la Pi deja de mandar órdenes |
+| Detección de reinicios del ESP32 y de pérdida de enlace | |
+
+El ESP32 no decide nada sobre el movimiento. Solo tiene dos comportamientos propios, ambos de seguridad: limitar el PWM a 0–255 (límite del hardware) y parar los motores, con el NeoPixel en naranja, si pasan 200 ms sin órdenes de la Pi.
+
+```mermaid
+flowchart LR
+    subgraph ESP[ESP32-S3]
+        S[7 IR + TCS34725] --> TX[Tramas S / C / H / I]
+        RX[Órdenes M / F / L / N] --> A[Motores, LED TCS, NeoPixel]
+    end
+    subgraph PI[Raspberry Pi 5]
+        P[cerebro.py<br/>PID, giros, color, LED] --> W[Dashboard :80]
+    end
+    TX -- UART 460800 --> P
+    P -- UART 460800 --> RX
+```
+
+---
+
+## 2. Conexionado
+
+### 2.1 Pines del ESP32-S3 (sin cambios)
+
+Todos los sensores y actuadores siguen en los mismos pines que en la versión autónoma.
+
+| Señal | Pin ESP32-S3 | Notas |
+|---|---|---|
+| IR exterior izquierdo (memoria) | GPIO 1 | Analógico, índice 0 |
+| IR lateral izquierdo | GPIO 8 | Digital, índice 1 |
+| IR centro-izquierdo | GPIO 18 | Digital, índice 2 |
+| IR centro | GPIO 17 | Digital, índice 3 |
+| IR centro-derecho | GPIO 16 | Digital, índice 4 |
+| IR lateral derecho | GPIO 15 | Digital, índice 5 |
+| IR exterior derecho (memoria) | GPIO 2 | Analógico, índice 6 |
+| IN1 / IN2 motor izquierdo | GPIO 4 / 5 | Adelante / atrás |
+| IN3 / IN4 motor derecho | GPIO 6 / 7 | Adelante / atrás |
+| SDA / SCL (TCS34725) | GPIO 11 / 12 | I²C |
+| LED del TCS | GPIO 13 | PWM |
+| INT del TCS | GPIO 14 | Pull-up, no usado |
+| NeoPixel | GPIO 38 (o `PIN_RGB_BUILTIN`) | |
+
+Los IR digitales se siguen leyendo invertidos (`!digitalRead`), así que en el protocolo `1` = línea.
+
+### 2.2 Enlace con la Raspberry Pi
+
+Se usa la **UART0 del ESP32 (`Serial0`) en GPIO 43 (TX) y GPIO 44 (RX)**, cruzada con la UART0 de la Pi. Ambas placas trabajan a 3,3 V, así que se conectan directamente:
+
+| Raspberry Pi 5 | | ESP32-S3 |
+|---|:-:|---|
+| GPIO 14 / TXD (pin físico 8) | → | GPIO 44 / U0RXD (`PIN_ENLACE_RX`) |
+| GPIO 15 / RXD (pin físico 10) | ← | GPIO 43 / U0TXD (`PIN_ENLACE_TX`) |
+| GND (pin físico 6) | ↔ | GND |
+
+Hay que tener en cuenta lo siguiente, porque la UART0 también está cableada al conversor USB-serie del DevKit:
+
+- **No conectes el puerto USB marcado "UART" / "COM" del DevKit mientras la Pi está cableada**: el conversor y la Pi pelearían por la línea GPIO 44. Para programar y depurar usa el puerto **"USB"** (USB nativo del S3).
+- Con **"USB CDC On Boot: Enabled"** en el Arduino IDE, los mensajes de depuración (`#...`) salen por ese puerto USB nativo a 115200 baudios. Con "Disabled", `Serial` es la misma UART0 y los mensajes viajan por el enlace: la Pi los muestra en su log con el prefijo `[ESP32]`. Las dos opciones funcionan.
+- Al encender o reiniciar, el ROM del ESP32 imprime su mensaje de arranque por GPIO 43 a 115200 baudios. La Pi lo recibe como basura y lo descarta, así que es normal que el contador de tramas erróneas de la Pi suba unas pocas unidades en cada arranque del ESP32.
+
+### 2.3 Alimentación
+
+La Raspberry Pi 5 necesita una fuente de **5 V estable de al menos 3 A (ideal 5 A)**. Aliméntala con un regulador buck propio desde la batería, no desde el mismo regulador que sufre los picos de los motores. Las masas de la Pi, el ESP32 y el driver deben estar unidas.
+
+---
+
+## 3. Instalación
+
+### 3.1 ESP32-S3
+
+1. Abre `ESP32_S3_Esclavo/ESP32_S3_Esclavo.ino` en el Arduino IDE (core ESP32 3.x y librería Adafruit TCS34725, igual que antes).
+2. Súbelo por el puerto **"USB"** del DevKit (no por el "UART"/"COM", que comparte GPIO 43/44 con la Pi). Si necesitas usar el puerto "UART", desconecta antes el cable de GPIO 44 o apaga la Pi.
+3. El NeoPixel queda **naranja** hasta que la Pi tome el control.
+
+El ESP32 ya no usa Wi-Fi ni guarda nada en flash: las credenciales Wi-Fi y la NVS desaparecen de esta placa.
+
+### 3.2 Raspberry Pi 5 (Raspberry Pi OS Bookworm)
+
+1. Activa la UART en GPIO 14/15. Añade al final de `/boot/firmware/config.txt`:
+   ```
+   dtparam=uart0=on
+   ```
+   En `sudo raspi-config` → *Interface Options* → *Serial Port*, responde **No** a la consola por serie y **Sí** al hardware serie. Reinicia y comprueba que existe `/dev/ttyAMA0`.
+2. Instala pyserial y da permiso al usuario sobre los puertos serie:
+   ```
+   sudo apt install python3-serial
+   sudo usermod -aG dialout $USER
+   ```
+3. Copia la carpeta `RaspberryPi5/` a la Pi, por ejemplo a `~/seguidor/`.
+4. Prueba manual (el puerto 80 necesita `sudo`; si no, usa otro puerto):
+   ```
+   python3 ~/seguidor/cerebro.py --puerto 8080
+   ```
+   Debe aparecer `-> Puerto serie /dev/ttyAMA0 abierto` y, en cuanto el ESP32 habla, `-> ESP32 conectado`. La IP del dashboard se imprime al arrancar.
+5. Arranque automático: edita `seguidor.service` (usuario y ruta) y:
+   ```
+   sudo cp ~/seguidor/seguidor.service /etc/systemd/system/
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now seguidor
+   journalctl -u seguidor -f      # ver el log
+   ```
+
+Opciones de `cerebro.py`: `--serie` (por defecto `/dev/ttyAMA0`), `--baudios` (460800), `--puerto` (80) y `--config` (`config.json` junto al script).
+
+---
+
+## 4. Protocolo serie
+
+Texto plano, una trama por línea, a **460800 baudios 8N1**. Cada trama termina en un checksum estilo NMEA:
+
+```
+<cuerpo>*<XX>\n        XX = XOR de todos los bytes del cuerpo, en hexadecimal
+```
+
+Ejemplo: `M,120,-80*5B`. Las tramas con checksum incorrecto o mal formadas se descartan y se cuentan (el dashboard muestra los dos contadores). Las líneas que empiezan por `#` son mensajes de depuración del ESP32 y no se interpretan.
+
+### 4.1 ESP32 → Pi
+
+| Trama | Cuándo | Contenido |
+|---|---|---|
+| `S,ext0,lat1,cIzq2,centro3,cDer4,lat5,ext6` | Cada 10 ms | Los 7 IR, en el mismo orden que `lecturasIR[]`. Analógicos 0–4095, digitales 0/1 |
+| `C,r,g,b,c` | Cada 100 ms (si hay TCS) | Valores crudos del TCS34725 |
+| `H,uptime,tcs,errores,causa` | Una vez al arrancar | El ESP32 acaba de reiniciarse |
+| `I,uptime,tcs,errores,causa` | Cada 1 s | Uptime en s, TCS presente (0/1), tramas malas recibidas y causa del último reinicio |
+
+### 4.2 Pi → ESP32
+
+| Trama | Cuándo | Efecto en el ESP32 |
+|---|---|---|
+| `M,pwmIzq,pwmDer` | Una por cada trama `S` | Velocidades con signo (negativo = atrás), limitadas a ±255. También sirve de latido del failsafe |
+| `F,hz` | Al conectar y al cambiar `fPwm` | Frecuencia PWM de los motores (100–40000) |
+| `L,brillo` | Al conectar y al cambiar `bTCS` | Brillo del LED del TCS (0–255) |
+| `N,r,g,b` | Al conectar y al cambiar de estado o `bNeo` | Color del NeoPixel |
+
+### 4.3 Ritmo del control
+
+El ESP32 marca el ritmo: cada trama `S` (100 Hz) dispara un paso de control en la Pi, que responde con su `M`. La latencia total, de la lectura de sensores al PWM, es de pocos milisegundos. Si la Pi se retrasa y le llegan varias `S` juntas, todas actualizan el PID pero solo se envía la `M` de la más reciente.
+
+### 4.4 Conexión, reinicios y pérdida de enlace
+
+- **Al detectar al ESP32** (trama `H`, o la primera `I` si la Pi arrancó después), la Pi deja el robot **detenido** y le envía `F`, `L` y `N`. Hasta entonces el ESP32 usa sus valores de arranque (16000 Hz, LED del TCS a 1).
+- **Reinicio del ESP32** (`H`, o uptime menor que el anterior): el robot se detiene, la Pi lo anuncia en su log y el dashboard muestra el banner rojo con la causa.
+- **Sin tramas `S` durante 0,5 s**: la Pi da el enlace por perdido y detiene el robot.
+- **Sin órdenes `M` durante 200 ms**: el ESP32 para los motores por su cuenta y pone el NeoPixel en naranja. Cuando vuelven las órdenes, recupera el último color que mandó la Pi.
+
+Tras cualquier corte hay que volver a pulsar **INICIAR**. Con el enlace caído, INICIAR no hace nada.
+
+---
+
+## 5. Control (en la Pi)
+
+`pasoControl()` reproduce el `loop()` original en cada trama `S`:
+
+```mermaid
+flowchart TD
+    A[Trama S: 7 IR] --> B{¿Robot activo?}
+    B -- No --> Z[M,0,0]
+    B -- Sí --> G{¿Giro en curso?}
+    G -- Sí --> H[Avanzar maniobra de giro]
+    G -- No --> C[Actualizar memoria de giro<br/>con sensores exteriores]
+    C --> D{¿Bifurcaciones activas<br/>y ambos laterales en línea?}
+    D -- Sí --> E[Iniciar giro]
+    D -- No --> F[Calcular error → PID]
+    F --> I[Balance + corrección → moverMotores]
+```
+
+### 5.1 Cálculo del error
+
+Promedio ponderado de los 5 IR digitales con pesos `-4, -2, 0, +2, +4`. Da un valor entre **-4** y **+4**: negativo = línea a la izquierda.
+
+| Lat. Izq | C. Izq | Centro | C. Der | Lat. Der | Error |
+|:-:|:-:|:-:|:-:|:-:|:-:|
+| 1 | 0 | 0 | 0 | 0 | -4 |
+| 1 | 1 | 0 | 0 | 0 | -3 |
+| 0 | 1 | 0 | 0 | 0 | -2 |
+| 0 | 1 | 1 | 0 | 0 | -1 |
+| 0 | 0 | 1 | 0 | 0 | 0 |
+| 0 | 0 | 1 | 1 | 0 | +1 |
+| 0 | 0 | 0 | 1 | 0 | +2 |
+| 0 | 0 | 0 | 1 | 1 | +3 |
+| 0 | 0 | 0 | 0 | 1 | +4 |
+| 1 | 1 | 1 | 0 | 0 | -2 |
+| 1 | 0 | 0 | 0 | 1 | 0 |
+| 0 | 0 | 0 | 0 | 0 | **último error** |
+
+La división trunca hacia 0, igual que la división entera de C, así que los resultados coinciden con la versión autónoma. Al pulsar **INICIAR**, el error, la integral y la derivada se ponen a 0.
+
+### 5.2 Fórmula y motores
+
+```
+integral    = constrain(integral + error, -50, 50)   // anti-windup
+derivativa  = error - ultimoError
+correccion  = Kp·error + Ki·integral + Kd·derivativa
+
+velIzq = (velocidadBase + balance) + correccion
+velDer = (velocidadBase - balance) - correccion
+```
+
+`moverMotores()` limita cada motor a `±velocidadMax` y el resultado viaja al ESP32 en la trama `M`.
+
+Ejemplo con los valores por defecto (Kp = 20, Kd = 12, base = 110): con un error de +2 que viene de 0, la corrección es 20·2 + 12·2 = 64. El motor izquierdo va a 174 (limitado a 160) y el derecho a 46.
+
+### 5.3 Bifurcaciones con memoria
+
+Igual que antes:
+
+- Un sensor exterior **por debajo de `umbralGiro`** guarda la dirección del próximo giro: izquierdo → `-1`, derecho → `+1`. Por defecto es izquierda. La memoria se actualiza siempre que el robot está activo, aunque las bifurcaciones estén desactivadas.
+- Hay **intersección** cuando los dos laterales digitales ven línea a la vez.
+
+### 5.4 Maniobra de giro (ahora no bloqueante)
+
+La secuencia y los tiempos son los mismos que en `ejecutarGiro()` original:
+
+| Fase | Duración | Motores |
+|---|---|---|
+| `PARADA` | 100 ms | 0, 0 |
+| `AVANCE` | 150 ms | base, base |
+| `CIEGO` | 250 ms | giro sobre sí mismo hacia la dirección guardada |
+| `BUSQUEDA` | hasta que el sensor central ve línea (máx. 2 s) | sigue girando |
+
+Al terminar, los motores se detienen, se reinician el error y la integral, y la memoria vuelve a izquierda.
+
+La diferencia es que ahora es una **máquina de estados** que avanza una vez por trama `S`, sin `delay()`. Mientras gira, el dashboard sigue respondiendo y **PARAR cancela el giro al instante**. El sensor central se comprueba cada 10 ms (antes cada 5 ms). Las constantes de tiempo están al principio de `cerebro.py` (`GIRO_PARADA`, `GIRO_AVANCE`, `GIRO_CIEGO`, `GIRO_BUSQUEDA_MAX`).
+
+---
+
+## 6. Sensor de color
+
+El ESP32 lee los registros del TCS34725 con `tcs.read16()` cada 100 ms (sin la espera de 25 ms de `getRawData()`) y envía los valores crudos. La Pi los clasifica con `identificarColor()`, con los mismos umbrales que antes:
+
+| Condición | Resultado |
+|---|---|
+| C < 150 | `OSCURO / NEGRO` |
+| C > 9800 | `SATURADO (BAJAR LED)` |
+| R/(R+G+B) > 0.42 y G/(R+G+B) < 0.35 | `ROJO` |
+| G > B por más de 0.05 (normalizado) | `VERDE` |
+| B normalizado > 0.32 | `AZUL` |
+| Resto | `BLANCO / OTRO` |
+
+El color sigue sin influir en el movimiento; solo se muestra en el dashboard.
+
+---
+
+## 7. Dashboard web
+
+Se abre en `http://<IP-de-la-Pi>/`. Es el mismo panel que antes; consulta el estado cada 500 ms. Novedades:
+
+- **Enlace ESP32**: CONECTADO / SIN CONEXIÓN.
+- **Uptime de la Pi** y **contadores de tramas erróneas** (las que recibió la Pi / las que recibió el ESP32).
+- El estado muestra **GIRANDO EN BIFURCACIÓN** durante la maniobra.
+- El banner rojo de reinicio se refiere al ESP32 (su uptime bajó).
+
+### 7.1 Endpoints HTTP
+
+| Ruta | Método | Descripción |
+|---|---|---|
+| `/` | GET | Página del dashboard (`dashboard.html`) |
+| `/estado` | GET | JSON con sensores, color, estado, parámetros y diagnóstico |
+| `/actualizar` | POST | Cambia parámetros pasados como query string |
+
+Parámetros de `/actualizar` (los mismos que antes):
+
+| Parámetro | Efecto | ¿Se guarda? |
+|---|---|---|
+| `activo` (0/1) | Arranca o detiene el robot y cambia el LED. Sin enlace, no arranca | No |
+| `giros` (0/1) | Activa o desactiva las bifurcaciones | Sí |
+| `umbral` | Umbral de los sensores analógicos | Sí |
+| `kp`, `ki`, `kd` | Constantes del PID | Sí |
+| `vBase`, `vMax` | Velocidad base y máxima (0–255) | Sí |
+| `balance` | Trim izquierda/derecha | Sí |
+| `fPwm` | Frecuencia PWM de los motores (se envía al ESP32 al momento) | Sí |
+| `bNeo` | Brillo del NeoPixel (0–255) | Sí |
+| `bTCS` | Brillo del LED del TCS (0–255, se envía al ESP32 al momento) | Sí |
+
+Los valores fuera de rango se recortan igual que antes: `umbral` 0–4095, `vBase` y `vMax` 0–255, `balance` -100 a 100, `fPwm` 100–40000 Hz y los brillos 0–255. Kp, Ki y Kd no tienen límite. Un texto no numérico cuenta como 0, como hacía `toInt()` / `toFloat()`.
+
+`/estado` devuelve los mismos campos que antes más `enlace`, `girando`, `tcs`, `tramasMalasPi`, `tramasMalasESP` y `uptimePi`. `uptime` y `causaRst` son los del ESP32.
+
+---
+
+## 8. Persistencia (`config.json`)
+
+Los parámetros se guardan en `config.json`, junto a `cerebro.py`, cada vez que llega un cambio por `/actualizar` (salvo `activo`). La escritura es atómica, así que un corte de corriente no deja el archivo corrupto. El robot **siempre arranca detenido**.
+
+Valores por defecto (primer arranque o archivo borrado), los mismos que tenía la NVS:
+
+| Clave | Valor por defecto |
+|---|---|
+| `kp` | 20.0 |
+| `ki` | 0.0 |
+| `kd` | 12.0 |
+| `vBase` | 110 |
+| `vMax` | 160 |
+| `balance` | 0 |
+| `fPwm` | 500 Hz |
+| `giros` | false |
+| `umbral` | 2000 |
+| `bNeo` | 255 |
+| `bTCS` | 180 |
+
+Los parámetros que había guardados en la NVS del ESP32 **no se migran solos**. Si tenías un ajuste fino, cópialo desde el dashboard antiguo antes de reprogramar el ESP32, o escríbelo en el dashboard nuevo.
+
+> Como en la versión original, los valores iniciales de las variables en `Cerebro.__init__` (por ejemplo `velocidadBase = 170`) **no se usan**: `cargarParametros()` los reemplaza al arrancar.
+
+---
+
+## 9. LED de estado (NeoPixel)
+
+| Color | Significado |
+|---|---|
+| 🟠 Naranja | ESP32 arrancando, esperando a la Pi o sin órdenes de la Pi (failsafe) |
+| 🔴 Rojo | Pi conectada, robot detenido |
+| 🟢 Verde | Robot corriendo |
+
+---
+
+## 10. Diagnóstico
+
+**Reinicios del ESP32:** `obtenerCausaReinicio()` sigue en el ESP32 y la causa llega a la Pi en las tramas `H` / `I`.
+
+| Causa | Interpretación habitual |
+|---|---|
+| `POWER_ON` | Encendido normal |
+| `RESET_EXTERNO` | Se pulsó el botón EN/RST |
+| `RESET_SOFTWARE` | Reinicio pedido por código |
+| `CRASH / PANIC` | Error de ejecución en el ESP32 |
+| `WATCHDOG_INT` / `WATCHDOG_TASK` | Algo bloqueó el ESP32 demasiado tiempo |
+| `BROWNOUT` | **Caída de tensión**, normalmente por picos de corriente de los motores |
+
+**Enlace:** unas pocas tramas erróneas en la Pi al arrancar el ESP32 son normales (mensaje del ROM por GPIO 43). Si los contadores suben de forma continua, revisa el cableado TX/RX/GND, acorta los cables o aléjalos de los cables de los motores. También puedes bajar `BAUDIOS_ENLACE` en las dos placas; tienen que coincidir.
+
+**Log de la Pi:** `journalctl -u seguidor -f` muestra las conexiones, los reinicios del ESP32 y las pérdidas de enlace.
+
+---
+
+## 11. Guía rápida de ajuste
+
+1. Con el robot **detenido**, pásalo sobre la línea y comprueba en el dashboard que cada sensor se enciende donde corresponde.
+2. Ajusta el **umbral** mirando los valores de los sensores analógicos sobre la marca y fuera de ella. Pon el umbral entre ambos valores.
+3. Empieza con `Ki = 0` y `Kd = 0`. Sube **Kp** hasta que el robot siga la línea aunque oscile.
+4. Sube **Kd** para reducir la oscilación.
+5. Usa **Ki** solo si el robot queda siempre desplazado hacia un lado. Normalmente basta con el **balance**.
+6. Ve subiendo **vBase** y vuelve a ajustar el PID. Deja **vMax** con margen por encima de vBase para que el PID pueda corregir.
+
+---
+
+## 12. Diferencias con la versión autónoma
+
+| Antes (solo ESP32) | Ahora (Pi 5 + ESP32) |
+|---|---|
+| El giro bloqueaba ~2,5 s: sin dashboard ni PARAR | El giro no bloquea: PARAR funciona siempre |
+| Wi-Fi y credenciales en el ESP32 | La red la gestiona la Pi; el ESP32 no usa Wi-Fi |
+| Parámetros en NVS | Parámetros en `config.json` en la Pi |
+| `setup()` bloqueado hasta tener Wi-Fi | El ESP32 arranca sin red; la Pi reintenta el puerto serie sola |
+| Sin protección si algo se colgaba | Failsafe de 200 ms en el ESP32 y detención por pérdida de enlace en la Pi |
+| Sensor central del giro leído cada 5 ms | Cada 10 ms |
+| LED del TCS a la frecuencia PWM guardada | LED del TCS a 16000 Hz (el valor de arranque de `frecuenciaPWM`); `fPwm` sigue afectando solo a los motores |
+
+---
+
+## 13. Limitaciones y observaciones
+
+- **El control depende del enlace**: un cable suelto detiene el robot (a propósito). Fija bien los tres cables de la UART.
+- **Linux no es tiempo real**: la Pi responde a 100 Hz sin problema, pero un pico de carga muy alto podría retrasar alguna orden. El failsafe de 200 ms cubre el peor caso.
+- **El pin INT del TCS** sigue configurado pero sin uso: el sensor se lee por sondeo cada 100 ms.
+- **El color no influye en el movimiento**.
+- **Intersecciones con bifurcaciones desactivadas**: las intersecciones simétricas dan error 0, así que el robot sigue recto.
