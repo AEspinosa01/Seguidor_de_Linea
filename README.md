@@ -258,11 +258,23 @@ El último comando da permiso a tu usuario para usar el puerto serie (se aplica 
 El programa vivirá en la carpeta `~/seguidor/` de la Pi. Elige **una** de estas opciones.
 
 **Opción A: clonar desde GitHub en la propia Pi** (en la sesión SSH)
-```
-git clone https://github.com/AEspinosa01/Seguidor_de_Linea.git ~/Seguidor_de_Linea
-cp -r ~/Seguidor_de_Linea/RaspberryPi5 ~/seguidor
-```
-Si el repositorio es privado, GitHub te pedirá usuario y un *token* de acceso en lugar de la contraseña; en ese caso suele ser más cómoda la opción B.
+
+El repositorio es **privado**, así que GitHub no acepta la contraseña de tu cuenta: hay que usar un *Personal Access Token*.
+
+1. Crea el token en GitHub (desde el PC o el móvil): **Settings → Developer settings → Personal access tokens → Tokens (classic) → Generate new token (classic)**. Ponle un nombre (por ejemplo `raspberry-seguidor`), una caducidad y marca el permiso **`repo`**. Copia el token (`ghp_...`): solo se muestra una vez.
+2. En la Pi, indica a git que guarde las credenciales para no repetirlas en cada `git pull`:
+   ```
+   git config --global credential.helper store
+   ```
+   Esto guarda el token en texto plano en `~/.git-credentials`. Es aceptable en una Pi personal, no en un equipo compartido.
+3. Clona y crea la carpeta de trabajo:
+   ```
+   git clone https://github.com/AEspinosa01/Seguidor_de_Linea.git ~/Seguidor_de_Linea
+   cp -r ~/Seguidor_de_Linea/RaspberryPi5 ~/seguidor
+   ```
+   Cuando pregunte `Username`, escribe tu usuario de GitHub (`AEspinosa01`); en `Password`, pega el **token**. No se ve nada al escribir o pegar, es normal.
+
+Si `~/seguidor` ya existía, `cp -r` crea `~/seguidor/RaspberryPi5` dentro en vez de reemplazarla; copia entonces solo los archivos (`cerebro.py`, `dashboard.html`, `seguidor.service`).
 
 **Opción B: copiar desde el PC con `scp`** (en una terminal **del PC**, dentro de la carpeta del proyecto)
 ```
@@ -422,7 +434,7 @@ Comportamientos de seguridad que conviene conocer:
 
 **ESP32**: repite la [Parte 2.3](#parte-2-programar-el-esp32-s3) por el puerto **"USB"**. Puede quedarse cableado a la Pi: la Pi detectará el reinicio, detendrá el carrito y le volverá a enviar la configuración.
 
-**Raspberry Pi** (en la sesión SSH), si usaste la opción A:
+**Raspberry Pi** (en la sesión SSH), si usaste la opción A (usa el token guardado; si el token caducó, genera otro y vuelve a introducirlo cuando `git pull` lo pida):
 ```
 cd ~/Seguidor_de_Linea && git pull
 cp RaspberryPi5/cerebro.py RaspberryPi5/dashboard.html ~/seguidor/
