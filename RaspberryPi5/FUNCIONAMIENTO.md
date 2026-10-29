@@ -241,7 +241,7 @@ El giro de calibración (sección 5.5) **no** depende del perfil: usa siempre `C
 
 Igual que antes:
 
-- Un sensor exterior **por debajo de su umbral** guarda la dirección del próximo giro: izquierdo → `-1`, derecho → `+1`. Por defecto es izquierda. La memoria se actualiza siempre que el robot está activo, aunque las bifurcaciones estén desactivadas.
+- Un sensor exterior **por encima de su umbral** guarda la dirección del próximo giro (sobre la marca, los sensores exteriores leen valores altos; en la versión autónoma la comparación era al revés): izquierdo → `-1`, derecho → `+1`. Por defecto es izquierda. La memoria se actualiza siempre que el robot está activo, aunque las bifurcaciones estén desactivadas.
 - Cada sensor exterior tiene su propio umbral (`umbralIzq`, `umbralDer`), que fija la calibración (sección 5.5). Antes de la primera calibración correcta los dos usan el umbral manual `umbralGiro`.
 - Hay **intersección** cuando los dos laterales digitales ven línea a la vez.
 

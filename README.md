@@ -85,7 +85,7 @@ flowchart LR
 
 En cada paso de control, si hay una calibración en curso, avanza la máquina de estados de la calibración. Si no, y el robot está activo:
 1. Si hay un giro en curso, avanza la máquina de estados del giro.
-2. Si un sensor exterior baja de su umbral (el calibrado), recuerda la dirección del próximo giro (izquierda por defecto).
+2. Si un sensor exterior supera su umbral (el calibrado; sobre la marca leen valores altos), recuerda la dirección del próximo giro (izquierda por defecto).
 3. Si las bifurcaciones están activas y los dos laterales ven línea, empieza el giro.
 4. Si no, calcula el error (promedio ponderado `-4, -2, 0, +2, +4` de los 5 IR digitales, entre -4 y +4) y aplica el PID:
 

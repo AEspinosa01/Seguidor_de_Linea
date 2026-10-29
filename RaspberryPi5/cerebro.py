@@ -396,10 +396,11 @@ class Cerebro:
         if self.faseGiro is not None:
             return self.avanzarGiro(irCentro, ahora)
 
+        # Sobre la marca, los sensores exteriores leen por ENCIMA del umbral
         umbralIzq, umbralDer = self.umbralesExteriores()
-        if extIzq < umbralIzq:
+        if extIzq > umbralIzq:
             self.direccionProximoGiro = -1
-        if extDer < umbralDer:
+        if extDer > umbralDer:
             self.direccionProximoGiro = 1
 
         interseccionDetectada = irLatIzq == 1 and irLatDer == 1

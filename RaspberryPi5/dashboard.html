@@ -192,7 +192,7 @@
             
             if (i === 0 || i === 6) {
                 let umbral = (i === 0) ? data.umbralIzq : data.umbralDer;
-                if (data.ir[i] < umbral) box.classList.add('ir-active');
+                if (data.ir[i] > umbral) box.classList.add('ir-active'); // Marca = lectura por encima del umbral
                 else box.classList.remove('ir-active');
             } else {
                 if (data.ir[i] === 1) box.classList.add('ir-active');
