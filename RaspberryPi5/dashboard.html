@@ -71,15 +71,19 @@
       <button class="btn btn-start" onclick="toggleRobot(true)">INICIAR</button>
       <button class="btn btn-stop" onclick="toggleRobot(false)">PARAR</button>
       <button id="btnPerfil" class="btn btn-perfil" onclick="togglePerfil()">PERFIL: NORMAL</button>
+      <button id="btnColores" class="btn btn-perfil" onclick="toggleColores()">LECTURA DE COLORES: ACTIVADA</button>
       <button class="btn btn-calib" onclick="calibrar()">CALIBRAR SENSORES EXTERIORES</button>
     </div>
     <!-- Se abre con INICIAR: hay que asignar una acción a cada color para poder ARRANCAR -->
     <div id="panelAcciones" class="panel-acciones">
       <h4 style="margin: 0 0 8px 0; color: #80deea;">Acción para cada color</h4>
       <p id="avisoRefs" style="display:none; color:#ffab40; font-size:12px; margin:0 0 8px 0;">⚠ Faltan referencias de color: con la clasificación automática los colores NO disparan acciones. Guárdalas en la tarjeta del sensor de color.</p>
-      <div class="input-group"><label style="color:#ff5252; font-weight:bold;">ROJO:</label><select id="accionRojo" class="sel-accion" onchange="revisarAcciones()"></select></div>
-      <div class="input-group"><label style="color:#69f0ae; font-weight:bold;">VERDE:</label><select id="accionVerde" class="sel-accion" onchange="revisarAcciones()"></select></div>
-      <div class="input-group"><label style="color:#40c4ff; font-weight:bold;">AZUL:</label><select id="accionAzul" class="sel-accion" onchange="revisarAcciones()"></select></div>
+      <p id="avisoColoresOff" style="display:none; color:#b0bec5; font-size:13px; margin:0 0 8px 0;">Lectura de colores DESACTIVADA: el carrito no ejecutará acciones por color. Puedes ARRANCAR directamente.</p>
+      <div id="selectoresAcciones">
+        <div class="input-group"><label style="color:#ff5252; font-weight:bold;">ROJO:</label><select id="accionRojo" class="sel-accion" onchange="revisarAcciones()"></select></div>
+        <div class="input-group"><label style="color:#69f0ae; font-weight:bold;">VERDE:</label><select id="accionVerde" class="sel-accion" onchange="revisarAcciones()"></select></div>
+        <div class="input-group"><label style="color:#40c4ff; font-weight:bold;">AZUL:</label><select id="accionAzul" class="sel-accion" onchange="revisarAcciones()"></select></div>
+      </div>
       <button id="btnArrancar" class="btn btn-arrancar" onclick="arrancar()" disabled>ARRANCAR</button>
       <button class="btn btn-cancelar" onclick="ocultarAcciones()">CANCELAR</button>
     </div>
@@ -181,6 +185,7 @@
     // Mismas claves que COLORES_REFERENCIA en cerebro.py
     const REFERENCIAS = ['FONDO', 'LINEA', 'ROJO', 'VERDE', 'AZUL'];
     let estadoActivo = false;
+    let estadoColores = true;
     let ultimoUptime = -1;
 
     function actualizar() {
@@ -228,7 +233,8 @@
             infoDesvio.innerText = '-';
             infoDesvio.className = '';
           }
-          document.getElementById('avisoRefs').style.display = data.clasificacionPorReferencias ? 'none' : 'block';
+          document.getElementById('avisoRefs').style.display =
+            (data.clasificacionPorReferencias || !data.colores) ? 'none' : 'block';
 
           // Normalización RGB dinámica para el fondo CSS
           if (data.rgb.c > 50) {
@@ -298,10 +304,18 @@
           document.getElementById('calUmbralDer').innerText = data.umbralDer;
 
           // ---ACCIONES POR COLOR---
+          estadoColores = data.colores;
+          let btnC = document.getElementById('btnColores');
+          btnC.innerText = estadoColores ? "LECTURA DE COLORES: ACTIVADA" : "LECTURA DE COLORES: DESACTIVADA";
+          btnC.style.background = estadoColores ? "#8e24aa" : "#546e7a";
+          actualizarPanelColores();
+
           let a = data.acciones;
-          document.getElementById('infoAcciones').innerText = a.ROJO
-            ? `ROJO → ${ACCIONES[a.ROJO]} · VERDE → ${ACCIONES[a.VERDE]} · AZUL → ${ACCIONES[a.AZUL]}`
-            : "sin asignar";
+          document.getElementById('infoAcciones').innerText = !estadoColores
+            ? "lectura de colores DESACTIVADA"
+            : a.ROJO
+              ? `ROJO → ${ACCIONES[a.ROJO]} · VERDE → ${ACCIONES[a.VERDE]} · AZUL → ${ACCIONES[a.AZUL]}`
+              : "sin asignar";
           document.getElementById('infoUltimaAccion').innerText = data.ultimaAccion;
           estadoActivo = data.activo;
           if (data.activo) ocultarAcciones();
@@ -392,8 +406,8 @@
         sel.innerHTML = '<option value="">— Elige una acción —</option>' +
           Object.entries(ACCIONES).map(([clave, texto]) => `<option value="${clave}">${texto}</option>`).join('');
       });
-      document.getElementById('btnArrancar').disabled = true;
       document.getElementById('panelAcciones').style.display = 'block';
+      actualizarPanelColores();
     }
 
     function ocultarAcciones() {
@@ -401,13 +415,26 @@
     }
 
     function revisarAcciones() {
-      let completas = SELECTORES_ACCION.every(id => document.getElementById(id).value !== '');
+      // Con la lectura de colores desactivada no hace falta asignar acciones
+      let completas = !estadoColores || SELECTORES_ACCION.every(id => document.getElementById(id).value !== '');
       document.getElementById('btnArrancar').disabled = !completas;
     }
 
+    function actualizarPanelColores() {
+      document.getElementById('selectoresAcciones').style.display = estadoColores ? 'block' : 'none';
+      document.getElementById('avisoColoresOff').style.display = estadoColores ? 'none' : 'block';
+      revisarAcciones();
+    }
+
+    function toggleColores() {
+      fetch(`/actualizar?colores=${!estadoColores ? 1 : 0}`, { method: 'POST' }).then(() => actualizar());
+    }
+
     function arrancar() {
-      let params = SELECTORES_ACCION.map(id => `${id}=${document.getElementById(id).value}`).join('&');
-      fetch(`/actualizar?activo=1&${params}`, { method: 'POST' })
+      let params = estadoColores
+        ? '&' + SELECTORES_ACCION.map(id => `${id}=${document.getElementById(id).value}`).join('&')
+        : '';
+      fetch(`/actualizar?activo=1${params}`, { method: 'POST' })
         .then(() => fetch('/estado'))
         .then(res => res.json())
         .then(data => {

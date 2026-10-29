@@ -102,6 +102,7 @@ PARAMETROS_POR_DEFECTO = {
     "coloresRef": {},  # Se guardan desde el dashboard; sin ellas los colores no disparan acciones
     "margenColor": 20,   # % de desvío máximo de cada canal respecto a la referencia del color
     "confirmColor": 2,   # Lecturas seguidas (100 ms cada una) del mismo color para disparar su acción
+    "colores": True,     # Lectura de colores activada: los colores disparan sus acciones
 }
 
 
@@ -228,6 +229,7 @@ class Cerebro:
         self.ultimasLecturasRGB = deque(maxlen=MUESTRAS_REFERENCIA)
         self.margenColor = 20
         self.confirmColor = 2
+        self.coloresHabilitados = True  # Desactivada: el sensor se sigue leyendo pero no dispara acciones
         self.colorMasParecido = None  # Diagnóstico: color de acción más cercano a la última lectura
         self.desvioColor = None       # y su desvío máximo en % (el canal que más se aleja)
         self.colorCandidato = None    # Confirmación: color de la última lectura y cuántas seguidas lleva
@@ -289,6 +291,7 @@ class Cerebro:
         self.brilloLED_TCS = leer("bTCS", int)
         self.margenColor = leer("margenColor", int)
         self.confirmColor = leer("confirmColor", int)
+        self.coloresHabilitados = leer("colores", bool)
 
         # Referencias de color: solo se aceptan claves conocidas con cuatro valores enteros,
         # y solo si se tomaron con la configuración actual del sensor
@@ -325,6 +328,7 @@ class Cerebro:
             "versionReferencias": VERSION_REFERENCIAS,
             "margenColor": self.margenColor,
             "confirmColor": self.confirmColor,
+            "colores": self.coloresHabilitados,
         }
         # Escritura atómica: un corte de corriente no deja el archivo a medias
         temporal = self.archivoConfig + ".tmp"
@@ -706,7 +710,7 @@ class Cerebro:
     def procesarColorAccion(self, ahora):
         # Sin las cinco referencias la clasificación automática confunde el fondo
         # blanco con ROJO: en ese caso los colores no disparan acciones
-        if not self.robotActivo or not self.clasificacionPorReferencias():
+        if not self.robotActivo or not self.coloresHabilitados or not self.clasificacionPorReferencias():
             return
         color = self.colorDetectado
 
@@ -808,6 +812,7 @@ class Cerebro:
                 "clasificacionPorReferencias": self.clasificacionPorReferencias(),
                 "margenColor": self.margenColor,
                 "confirmColor": self.confirmColor,
+                "colores": self.coloresHabilitados,
                 "colorMasParecido": self.colorMasParecido,
                 "desvioColor": self.desvioColor,
                 "causaRst": self.causaReinicioStr or "SIN DATOS DEL ESP32",
@@ -826,9 +831,12 @@ class Cerebro:
             if "activo" in args:
                 if aEntero(args["activo"]) == 1:
                     # Cada intento exige una calibración correcta previa (se consume al arrancar)
-                    # y una acción asignada a cada color
+                    # y, con la lectura de colores activada, una acción asignada a cada color
                     acciones = {color: args.get(clave, "").strip().upper() for color, clave in COLORES_ACCION.items()}
                     accionesValidas = all(accion in ACCIONES_COLOR for accion in acciones.values())
+                    if not self.coloresHabilitados:
+                        acciones = {color: None for color in COLORES_ACCION}
+                        accionesValidas = True
                     puedeArrancar = (self.enlaceListo() and self.calibracionValida
                                      and not self.calibrando and accionesValidas)
                     if puedeArrancar and not self.robotActivo:
@@ -904,6 +912,9 @@ class Cerebro:
                 self.encolar(f"L,{self.brilloLED_TCS}")
                 huboCambioParametros = True
 
+            if "colores" in args:
+                self.coloresHabilitados = aEntero(args["colores"]) == 1
+                huboCambioParametros = True
             if "margenColor" in args:
                 self.margenColor = constrain(aEntero(args["margenColor"]), 1, 100)
                 huboCambioParametros = True

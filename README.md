@@ -445,14 +445,14 @@ Los valores guardados quedan en `~/seguidor/config.json` y se conservan entre re
 2. **Esperar a la Pi**: en 30–60 s la Pi arranca, el servicio toma el control y el NeoPixel pasa a **rojo** (conectado, detenido).
 3. **Abrir el dashboard** en `http://seguidor.local/` y comprobar **Enlace ESP32: CONECTADO**.
 4. **Colocar el carrito** sobre la línea, con el sensor central encima.
-5. **Revisar** que **BIFURCACIONES** está como quieres para esta pista y elegir el perfil con el botón **PERFIL** (NORMAL o RÁPIDO; el botón muestra la base y la máxima del perfil activo).
+5. **Revisar** que **BIFURCACIONES** y **LECTURA DE COLORES** están como quieres para esta pista (con la lectura de colores desactivada, los colores no hacen nada y no hay que asignar acciones) y elegir el perfil con el botón **PERFIL** (NORMAL o RÁPIDO; el botón muestra la base y la máxima del perfil activo).
 6. **CALIBRAR**: el NeoPixel se pone **azul**, el carrito gira a ambos lados y vuelve. Espera a que la calibración diga **OK (lista para INICIAR)** (Parte 9.2).
 7. **INICIAR**: se abre el panel **Acción para cada color**, con un desplegable para ROJO, VERDE y AZUL. Elige en cada uno:
    - **Cambiar perfil normal/rápido**: alterna entre los dos perfiles de velocidad y sigue sin parar.
    - **Detenerse 5 s**: para 5 s y continúa.
    - **Retroceder 3 s**: va marcha atrás en recto 3 s y continúa. Al volver a pasar por esa misma marca no repite la acción.
 
-   Puedes repetir acción entre colores. El botón **ARRANCAR** se habilita cuando los tres colores tienen acción; **CANCELAR** cierra el panel.
+   Puedes repetir acción entre colores. El botón **ARRANCAR** se habilita cuando los tres colores tienen acción; **CANCELAR** cierra el panel. Si la **LECTURA DE COLORES** está desactivada, el panel no muestra los desplegables y **ARRANCAR** está habilitado desde el principio.
 8. **ARRANCAR**: el NeoPixel se pone **verde** y el estado pasa a **CORRIENDO**. Durante la carrera el estado también puede mostrar **GIRANDO EN BIFURCACIÓN**, **DETENIDO POR COLOR (5 s)** o **RETROCEDIENDO POR COLOR (3 s)**. El recuadro de acciones muestra la última que se ejecutó.
 9. **PARAR**: el carrito se detiene al instante, incluso en mitad de un giro o de una acción de color. NeoPixel **rojo**. Si un color cambió el perfil, vuelve al elegido en el dashboard.
 10. **Siguiente intento**: vuelve a colocar el carrito y repite desde el paso 6. Cada calibración vale para un solo arranque y las acciones se eligen de nuevo cada vez.
@@ -553,6 +553,7 @@ arduino-cli upload  --fqbn esp32:esp32:esp32s3 -p <COMx> ESP32_S3_Esclavo
 | `umbral` | 0–4095 | 2000 | Umbral manual de los sensores exteriores, usado solo mientras no hay calibración |
 | `bNeo` | 0–255 | 255 | Brillo del NeoPixel |
 | `bTCS` | 0–255 | 255 | Brillo del LED del TCS34725. Cambiarlo borra las referencias de color |
+| `colores` | sí / no | sí | Lectura de colores: desactivada, los colores no disparan acciones y no hay que asignarlas para arrancar |
 | `margenColor` | 1–100 | 20 | Desvío máximo (± %) de cada canal respecto a la referencia para aceptar un color |
 | `confirmColor` | 1–5 | 2 | Lecturas seguidas del mismo color para disparar su acción |
 | `guardarColor` | `FONDO`, `LINEA`, `ROJO`, `VERDE`, `AZUL` | — | Guarda la lectura actual como referencia de esa superficie (solo detenido) |

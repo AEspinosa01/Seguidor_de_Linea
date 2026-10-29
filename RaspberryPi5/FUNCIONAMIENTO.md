@@ -310,6 +310,7 @@ Con el carrito en marcha, cuando el sensor de color (sección 6) detecta **ROJO*
 
 **Cuándo se dispara una acción** (`procesarColorAccion()`, con cada trama `C`, es decir, cada 100 ms):
 
+- Solo con la **lectura de colores activada** (botón **LECTURA DE COLORES** del dashboard, parámetro `colores`, guardado en `config.json`). Desactivada, el sensor se sigue leyendo y mostrando, pero ningún color dispara acciones. INICIAR no pide asignar acciones y ARRANCAR se habilita directamente. Se puede cambiar en marcha: al desactivarla, la acción en curso termina, pero no se disparan nuevas.
 - Solo con la clasificación por referencias activa (las cinco guardadas, sección 6.1).
 - Solo si la lectura está dentro del margen de su color y se repite en `confirmColor` lecturas seguidas (sección 6.1).
 - Solo con el robot en marcha, y no durante un giro de bifurcación ni durante otra acción. Si al terminar el giro o la acción el carrito sigue sobre el color, se dispara entonces.
@@ -439,6 +440,7 @@ Parámetros de `/actualizar` (los mismos que antes):
 | Parámetro | Efecto | ¿Se guarda? |
 |---|---|---|
 | `activo` (0/1) | Arranca o detiene el robot y cambia el LED. Para arrancar (`1`) hacen falta el enlace, una calibración correcta pendiente de usar y los tres parámetros `accionRojo`, `accionVerde` y `accionAzul`. `0` también cancela una calibración o una acción de color en curso | No |
+| `colores` (0/1) | Activa o desactiva la lectura de colores (las acciones por color). Desactivada, `activo=1` no exige `accionRojo` / `accionVerde` / `accionAzul` | Sí |
 | `margenColor` | Desvío máximo (± %) de cada canal respecto a la referencia para aceptar un color de acción (1–100) | Sí |
 | `confirmColor` | Lecturas seguidas del mismo color para disparar su acción (1–5) | Sí |
 | `guardarColor` | Guarda la lectura actual (promedio de 0,5 s) como referencia: `FONDO`, `LINEA`, `ROJO`, `VERDE` o `AZUL`. Solo con el robot detenido | Sí |
@@ -458,7 +460,7 @@ Parámetros de `/actualizar` (los mismos que antes):
 
 Los valores fuera de rango se recortan igual que antes: `umbral` 0–4095, `vBase`, `vMax`, `vBaseRapida` y `vMaxRapida` 0–255, `balance` -100 a 100, `fPwm` 100–40000 Hz y los brillos 0–255. Kp, Ki y Kd no tienen límite. Un texto no numérico cuenta como 0, como hacía `toInt()` / `toFloat()`.
 
-`/estado` devuelve los mismos campos que antes más `enlace`, `girando`, `tcs`, `tramasMalasPi`, `tramasMalasESP` y `uptimePi`, y los de la calibración: `calibrando`, `calibrado` (hay una calibración correcta sin usar), `resultadoCalib`, `calib` (`minIzq`, `maxIzq`, `minDer`, `maxDer`), `umbralIzq` y `umbralDer` (umbrales en uso); y los de las acciones por color: `acciones` (acción de cada color en la carrera), `accionEnCurso` (`DETENER`, `RETROCEDER` o `null`), `ultimaAccion` y `perfilActivoRapido` (perfil en uso, incluido el cambio por color); y `coloresRef` (referencias guardadas), `clasificacionPorReferencias`, `margenColor`, `confirmColor`, `colorMasParecido` y `desvioColor` (desvío en % de la última lectura respecto a ese color). `uptime` y `causaRst` son los del ESP32.
+`/estado` devuelve los mismos campos que antes más `enlace`, `girando`, `tcs`, `tramasMalasPi`, `tramasMalasESP` y `uptimePi`, y los de la calibración: `calibrando`, `calibrado` (hay una calibración correcta sin usar), `resultadoCalib`, `calib` (`minIzq`, `maxIzq`, `minDer`, `maxDer`), `umbralIzq` y `umbralDer` (umbrales en uso); y los de las acciones por color: `acciones` (acción de cada color en la carrera), `accionEnCurso` (`DETENER`, `RETROCEDER` o `null`), `ultimaAccion` y `perfilActivoRapido` (perfil en uso, incluido el cambio por color); y `coloresRef` (referencias guardadas), `clasificacionPorReferencias`, `colores`, `margenColor`, `confirmColor`, `colorMasParecido` y `desvioColor` (desvío en % de la última lectura respecto a ese color). `uptime` y `causaRst` son los del ESP32.
 
 ---
 
@@ -485,6 +487,7 @@ Valores por defecto (primer arranque o archivo borrado), los mismos que tenía l
 | `bNeo` | 255 |
 | `bTCS` | 255 (antes 180) |
 | `coloresRef` | `{}` (sin referencias: los colores no disparan acciones hasta guardarlas, sección 6.1) |
+| `colores` | true (lectura de colores activada) |
 | `margenColor` | 20 (%) |
 | `confirmColor` | 2 (lecturas) |
 
