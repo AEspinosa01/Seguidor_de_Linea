@@ -339,7 +339,33 @@ El ESP32 lee los registros del TCS34725 con `tcs.read16()` cada 100 ms (sin la e
 
 Solo los resultados `ROJO`, `VERDE` y `AZUL` disparan acciones (sección 5.6); el resto solo se muestra en el dashboard.
 
-> ⚠️ Con estos umbrales, un blanco neutro (R ≈ G ≈ B) o ligeramente verdoso se clasifica como **AZUL**, porque B normalizado queda en torno a 0,33 > 0,32. Antes de correr, comprueba en el dashboard qué color marca el sensor sobre el fondo y sobre la línea. Si marca ROJO, VERDE o AZUL fuera de las marcas, el carrito ejecutará acciones donde no debe.
+Estos umbrales fijos fallan con algunas pistas y brillos del LED. Por ejemplo, con el LED a 255 un fondo blanco puede salir **ROJO** (su R normalizado supera 0,42), y un blanco neutro sale **AZUL**. Por eso existe la clasificación por referencias (sección 6.1), que es la que debe usarse en carrera.
+
+### 6.1 Clasificación por referencias
+
+Desde el dashboard se guarda una lectura de referencia de cinco superficies de la pista:
+
+| Referencia | Resultado al clasificar |
+|---|---|
+| `FONDO` | `BLANCO / OTRO` |
+| `LINEA` | `OSCURO / NEGRO` |
+| `ROJO`, `VERDE`, `AZUL` | `ROJO`, `VERDE`, `AZUL` |
+
+**Guardar.** Con el carrito detenido, se pone el sensor sobre la superficie y se pulsa su botón. La Pi guarda el promedio de las últimas `MUESTRAS_REFERENCIA` (5) lecturas, es decir, de los últimos 0,5 s. Las referencias se guardan en `config.json` y se conservan entre reinicios.
+
+**Clasificar.** Con las **cinco** referencias guardadas, `clasificarColor()` compara cada lectura con todas y devuelve la más parecida. La distancia combina dos rasgos:
+- **Tono**: R, G y B como fracción de su suma.
+- **Brillo**: CLEAR dividido entre el CLEAR del fondo.
+
+```
+distancia = PESO_TONO · (ΔR² + ΔG² + ΔB²)  +  Δbrillo²      (PESO_TONO = 10)
+```
+
+El tono pesa más para que los bordes entre línea y fondo (grises, con el mismo tono que el fondo) se clasifiquen como fondo o línea y no como un color. Una lectura con CLEAR > 9800 sigue saliendo `SATURADO (BAJAR LED)`.
+
+**Sin las cinco referencias** se usa `identificarColor()` con los umbrales fijos de la tabla anterior. El dashboard indica cuáles faltan.
+
+**Al cambiar el brillo del LED del TCS** (`bTCS`) las referencias se borran solas, porque se tomaron con otra luz. Guardar ajustes sin cambiar ese brillo no las borra. También se pueden borrar con **BORRAR REFERENCIAS**. Si cambias de pista o de altura del sensor, vuelve a guardarlas.
 
 ---
 
@@ -353,6 +379,7 @@ Se abre en `http://<IP-de-la-Pi>/`. Es el mismo panel que antes; consulta el est
 - Botón **PERFIL** (NORMAL / RÁPIDO) con la base y la máxima del perfil activo, y dos grupos de campos de velocidad, uno por perfil (sección 5.2.1).
 - Botón **CALIBRAR SENSORES EXTERIORES** y recuadro con el resultado de la calibración y el mínimo, máximo y umbral de cada sensor exterior (sección 5.5). El estado muestra **CALIBRANDO SENSORES** mientras dura.
 - Los recuadros MEM. IZQ y MEM. DER se iluminan según el umbral propio de cada sensor.
+- En la tarjeta del sensor de color: botones **FONDO**, **LÍNEA**, **ROJO**, **VERDE** y **AZUL** para guardar referencias, **BORRAR REFERENCIAS**, el modo de clasificación (por referencias o automática, con las que faltan) y los valores guardados (sección 6.1).
 - **INICIAR** abre el panel **Acción para cada color** con un desplegable por color y los botones **ARRANCAR** (se habilita con los tres colores asignados) y **CANCELAR**. Un recuadro muestra las acciones de la carrera y la última ejecutada, y el estado indica **DETENIDO POR COLOR** o **RETROCEDIENDO POR COLOR** (sección 5.6).
 - El banner rojo de reinicio se refiere al ESP32 (su uptime bajó).
 
@@ -369,6 +396,8 @@ Parámetros de `/actualizar` (los mismos que antes):
 | Parámetro | Efecto | ¿Se guarda? |
 |---|---|---|
 | `activo` (0/1) | Arranca o detiene el robot y cambia el LED. Para arrancar (`1`) hacen falta el enlace, una calibración correcta pendiente de usar y los tres parámetros `accionRojo`, `accionVerde` y `accionAzul`. `0` también cancela una calibración o una acción de color en curso | No |
+| `guardarColor` | Guarda la lectura actual (promedio de 0,5 s) como referencia: `FONDO`, `LINEA`, `ROJO`, `VERDE` o `AZUL`. Solo con el robot detenido | Sí |
+| `borrarColores` (1) | Borra las referencias de color. Solo con el robot detenido | Sí |
 | `accionRojo`, `accionVerde`, `accionAzul` | Acción de cada color para la carrera que arranca: `PERFIL`, `DETENER` o `RETROCEDER`. Solo se leen junto con `activo=1` | No |
 | `calibrar` (1) | Inicia la calibración de los sensores exteriores (solo con enlace y el robot detenido) | No |
 | `giros` (0/1) | Activa o desactiva las bifurcaciones | Sí |
@@ -384,7 +413,7 @@ Parámetros de `/actualizar` (los mismos que antes):
 
 Los valores fuera de rango se recortan igual que antes: `umbral` 0–4095, `vBase`, `vMax`, `vBaseRapida` y `vMaxRapida` 0–255, `balance` -100 a 100, `fPwm` 100–40000 Hz y los brillos 0–255. Kp, Ki y Kd no tienen límite. Un texto no numérico cuenta como 0, como hacía `toInt()` / `toFloat()`.
 
-`/estado` devuelve los mismos campos que antes más `enlace`, `girando`, `tcs`, `tramasMalasPi`, `tramasMalasESP` y `uptimePi`, y los de la calibración: `calibrando`, `calibrado` (hay una calibración correcta sin usar), `resultadoCalib`, `calib` (`minIzq`, `maxIzq`, `minDer`, `maxDer`), `umbralIzq` y `umbralDer` (umbrales en uso); y los de las acciones por color: `acciones` (acción de cada color en la carrera), `accionEnCurso` (`DETENER`, `RETROCEDER` o `null`), `ultimaAccion` y `perfilActivoRapido` (perfil en uso, incluido el cambio por color). `uptime` y `causaRst` son los del ESP32.
+`/estado` devuelve los mismos campos que antes más `enlace`, `girando`, `tcs`, `tramasMalasPi`, `tramasMalasESP` y `uptimePi`, y los de la calibración: `calibrando`, `calibrado` (hay una calibración correcta sin usar), `resultadoCalib`, `calib` (`minIzq`, `maxIzq`, `minDer`, `maxDer`), `umbralIzq` y `umbralDer` (umbrales en uso); y los de las acciones por color: `acciones` (acción de cada color en la carrera), `accionEnCurso` (`DETENER`, `RETROCEDER` o `null`), `ultimaAccion` y `perfilActivoRapido` (perfil en uso, incluido el cambio por color); y `coloresRef` (referencias guardadas) y `clasificacionPorReferencias`. `uptime` y `causaRst` son los del ESP32.
 
 ---
 
@@ -410,6 +439,7 @@ Valores por defecto (primer arranque o archivo borrado), los mismos que tenía l
 | `umbral` | 2000 |
 | `bNeo` | 255 |
 | `bTCS` | 180 |
+| `coloresRef` | `{}` (sin referencias: clasificación automática) |
 
 Los parámetros que había guardados en la NVS del ESP32 **no se migran solos**. Si tenías un ajuste fino, cópialo desde el dashboard antiguo antes de reprogramar el ESP32, o escríbelo en el dashboard nuevo.
 

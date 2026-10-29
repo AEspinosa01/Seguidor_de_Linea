@@ -14,6 +14,7 @@ import re
 import socket
 import threading
 import time
+from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
@@ -59,6 +60,20 @@ COLORES_ACCION = {"ROJO": "accionRojo", "VERDE": "accionVerde", "AZUL": "accionA
 ACCION_PAUSA     = 5.0  # s detenido
 ACCION_RETROCESO = 3.0  # s marcha atrás
 COLOR_REARME     = 0.5  # s sin ver un color para que pueda volver a disparar su acción
+
+# --- CLASIFICACIÓN DE COLOR POR REFERENCIAS ---
+# Con las cinco referencias guardadas desde el dashboard, cada lectura se
+# clasifica como la referencia más parecida (tono y brillo). Si falta alguna,
+# se usa identificarColor() con sus umbrales fijos.
+COLORES_REFERENCIA = {  # Clave -> resultado que muestra el dashboard
+    "FONDO": "BLANCO / OTRO",
+    "LINEA": "OSCURO / NEGRO",
+    "ROJO": "ROJO",
+    "VERDE": "VERDE",
+    "AZUL": "AZUL",
+}
+PESO_TONO           = 10.0  # Peso del tono (R, G, B normalizados) frente al brillo en la distancia
+MUESTRAS_REFERENCIA = 5     # Lecturas (100 ms cada una) que se promedian al guardar una referencia
 
 # Valores por defecto (primer arranque o config.json borrado); los mismos que tenía la NVS
 PARAMETROS_POR_DEFECTO = {
@@ -198,6 +213,8 @@ class Cerebro:
         # --- SENSOR DE COLOR (lecturas crudas que manda el ESP32) ---
         self.rgbR = self.rgbG = self.rgbB = self.rgbC = 0
         self.colorDetectado = "NINGUNO"
+        self.coloresRef = {}  # Clave de COLORES_REFERENCIA -> [r, g, b, c] guardados desde el dashboard
+        self.ultimasLecturasRGB = deque(maxlen=MUESTRAS_REFERENCIA)
 
         # --- MANIOBRA DE GIRO (máquina de estados no bloqueante) ---
         self.faseGiro = None  # None, "PARADA", "AVANCE", "CIEGO" o "BUSQUEDA"
@@ -254,6 +271,17 @@ class Cerebro:
         self.brilloNeoPixel = leer("bNeo", int)
         self.brilloLED_TCS = leer("bTCS", int)
 
+        # Referencias de color: solo se aceptan claves conocidas con cuatro valores enteros
+        self.coloresRef = {}
+        referencias = datos.get("coloresRef", {})
+        if isinstance(referencias, dict):
+            for clave, valores in referencias.items():
+                if clave in COLORES_REFERENCIA and isinstance(valores, list) and len(valores) == 4:
+                    try:
+                        self.coloresRef[clave] = [int(v) for v in valores]
+                    except (TypeError, ValueError):
+                        pass
+
     def guardarParametros(self):
         datos = {
             "kp": self.Kp,
@@ -270,6 +298,7 @@ class Cerebro:
             "umbral": self.umbralGiro,
             "bNeo": self.brilloNeoPixel,
             "bTCS": self.brilloLED_TCS,
+            "coloresRef": self.coloresRef,
         }
         # Escritura atómica: un corte de corriente no deja el archivo a medias
         temporal = self.archivoConfig + ".tmp"
@@ -350,7 +379,8 @@ class Cerebro:
             if len(campos) != 5:
                 raise ValueError(cuerpo)
             self.rgbR, self.rgbG, self.rgbB, self.rgbC = (int(c) for c in campos[1:])
-            self.colorDetectado = identificarColor(self.rgbR, self.rgbG, self.rgbB, self.rgbC)
+            self.ultimasLecturasRGB.append((self.rgbR, self.rgbG, self.rgbB, self.rgbC))
+            self.colorDetectado = self.clasificarColor(self.rgbR, self.rgbG, self.rgbB, self.rgbC)
             self.procesarColorAccion(ahora)
             return None
 
@@ -588,6 +618,36 @@ class Cerebro:
     # como el giro, avanzan una vez por trama S sin bloquear
     # -----------------------------------------------------------------
 
+    # -----------------------------------------------------------------
+    # Clasificación de color
+    # -----------------------------------------------------------------
+
+    def clasificacionPorReferencias(self):
+        return all(clave in self.coloresRef for clave in COLORES_REFERENCIA)
+
+    def clasificarColor(self, r, g, b, c):
+        if not self.clasificacionPorReferencias():
+            return identificarColor(r, g, b, c)  # Umbrales fijos originales
+        if c > 9800:
+            return "SATURADO (BAJAR LED)"
+
+        # Rasgos: tono (R, G y B como fracción de su suma) y brillo relativo al fondo
+        brilloFondo = max(self.coloresRef["FONDO"][3], 1)
+
+        def rasgos(r, g, b, c):
+            total = max(r + g + b, 1)
+            return r / total, g / total, b / total, c / brilloFondo
+
+        medido = rasgos(r, g, b, c)
+        mejorClave, mejorDistancia = None, None
+        for clave, referencia in self.coloresRef.items():
+            ref = rasgos(*referencia)
+            distancia = (PESO_TONO * sum((medido[i] - ref[i]) ** 2 for i in range(3))
+                         + (medido[3] - ref[3]) ** 2)
+            if mejorDistancia is None or distancia < mejorDistancia:
+                mejorClave, mejorDistancia = clave, distancia
+        return COLORES_REFERENCIA[mejorClave]
+
     def reiniciarAccionesColor(self):
         self.accionColor = None
         self.perfilCambiadoPorColor = False
@@ -685,6 +745,8 @@ class Cerebro:
                 "fPwm": self.frecuenciaPWM,
                 "bNeo": self.brilloNeoPixel,
                 "bTCS": self.brilloLED_TCS,
+                "coloresRef": dict(self.coloresRef),
+                "clasificacionPorReferencias": self.clasificacionPorReferencias(),
                 "causaRst": self.causaReinicioStr or "SIN DATOS DEL ESP32",
                 "uptime": self.uptimeESP,
                 "enlace": self.enlaceListo(),
@@ -770,8 +832,26 @@ class Cerebro:
                 self.actualizarLEDEstado()
                 huboCambioParametros = True
             if "bTCS" in args:
-                self.brilloLED_TCS = constrain(aEntero(args["bTCS"]), 0, 255)
+                nuevoBrillo = constrain(aEntero(args["bTCS"]), 0, 255)
+                if nuevoBrillo != self.brilloLED_TCS and self.coloresRef:
+                    # Las referencias se tomaron con otra luz: ya no sirven
+                    self.coloresRef = {}
+                    print("-> Brillo del LED del TCS cambiado: referencias de color borradas.")
+                self.brilloLED_TCS = nuevoBrillo
                 self.encolar(f"L,{self.brilloLED_TCS}")
+                huboCambioParametros = True
+
+            # Referencias de color: solo con el robot detenido
+            if "guardarColor" in args and not self.robotActivo and not self.calibrando:
+                clave = args["guardarColor"].strip().upper()
+                if clave in COLORES_REFERENCIA and self.ultimasLecturasRGB:
+                    n = len(self.ultimasLecturasRGB)
+                    self.coloresRef[clave] = [round(sum(lectura[i] for lectura in self.ultimasLecturasRGB) / n)
+                                              for i in range(4)]
+                    print(f"-> Referencia de color {clave}: {self.coloresRef[clave]}")
+                    huboCambioParametros = True
+            if "borrarColores" in args and aEntero(args["borrarColores"]) == 1 and not self.robotActivo:
+                self.coloresRef = {}
                 huboCambioParametros = True
 
             if huboCambioParametros:

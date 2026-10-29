@@ -392,11 +392,22 @@ Los sensores exteriores se calibran solos, y hay que hacerlo **antes de cada int
 
 El campo **Umbral manual** solo se usa mientras no hay ninguna calibración (por ejemplo, justo después de encender).
 
-**9.3 Sensor de color** (opcional)
+**9.3 Sensor de color y referencias** (necesario para las acciones por color)
 
-Pon el sensor sobre distintos colores. Si muestra **SATURADO (BAJAR LED)**, baja **Brillo TCS LED**; si siempre muestra **OSCURO / NEGRO**, súbelo. Guarda.
+1. **Brillo del LED.** Ajusta **Brillo TCS LED**: si sobre el fondo muestra **SATURADO (BAJAR LED)** o CLEAR se acerca a 9800, bájalo. Guarda. Hazlo **antes** del paso 2: al cambiar el brillo del LED, las referencias se borran solas.
+2. **Guardar referencias.** Con el carrito **detenido**, en la tarjeta *Sensor de Color RGB*:
+   1. Pon el sensor sobre el **fondo blanco**, espera un segundo (para que el valor se estabilice) y pulsa **FONDO**.
+   2. Repite sobre la **línea negra** (botón **LÍNEA**) y sobre cada marca de color (**ROJO**, **VERDE** y **AZUL**).
 
-**Muy importante con las acciones por color:** pasa el sensor por el **fondo de la pista** y por la **línea** y comprueba que el dashboard **no** muestre ROJO, VERDE ni AZUL fuera de las marcas de color. Un fondo blanco neutro se puede clasificar como AZUL; si pasa, el carrito ejecutará la acción del azul donde no hay marca. Comprueba también que cada marca de color se reconoce con su nombre correcto.
+   Cada botón guarda el promedio del último medio segundo.
+3. **Comprobar.** **Clasificación** debe decir **POR REFERENCIAS**. Si dice *AUTOMÁTICA (faltan: …)*, guarda las que faltan.
+4. **Verificar.** Mueve el carrito con la mano sobre la pista. El sensor debe mostrar:
+   - **BLANCO / OTRO** sobre el fondo y **OSCURO / NEGRO** sobre la línea, también en los bordes entre ambos;
+   - el color correcto sobre cada marca.
+
+   Si algo se confunde, vuelve a guardar esa referencia con el sensor bien centrado sobre la superficie.
+
+Las referencias se guardan en `config.json` y se conservan al reiniciar. Vuelve a guardarlas si cambias de pista, de iluminación o de altura del sensor. **BORRAR REFERENCIAS** vuelve a la clasificación automática, que con el LED a 255 puede confundir el fondo blanco con ROJO.
 
 **9.4 Comprobar el sentido de los motores** (con las ruedas en el aire)
 
@@ -490,7 +501,8 @@ Copiar solo esos dos archivos conserva tu `config.json` (los ajustes) y el `segu
 | **INICIAR** pide calibrar | Falta una calibración correcta (cada una vale para un solo intento). Pulsa **CALIBRAR** y espera al **OK**. |
 | **ARRANCAR** sigue deshabilitado | Falta elegir la acción de algún color en el panel. |
 | Al pulsar ARRANCAR dice que no arrancó | El enlace no está CONECTADO o la calibración se perdió (se canceló o se usó). Calibra de nuevo. |
-| El carrito se para o retrocede sin marca de color | El sensor clasifica el fondo o la línea como ROJO, VERDE o AZUL (un blanco neutro sale AZUL). Míralo en el panel del sensor de color (Parte 9.3). |
+| El carrito se para o retrocede sin marca de color | El sensor clasifica el fondo o la línea como ROJO, VERDE o AZUL. Comprueba que **Clasificación** diga **POR REFERENCIAS** y, si no, guarda las cinco referencias (Parte 9.3). Si ya las tiene, vuelve a guardar la de la superficie que se confunde. |
+| Las referencias de color desaparecieron | Se cambió el **Brillo TCS LED**: al cambiarlo se borran solas. Vuelve a guardarlas con el brillo nuevo. |
 | El carrito no reacciona a una marca de color | Mira en el dashboard que la marca se reconozca con su color. A velocidad alta, una marca estrecha puede pasar entre dos lecturas (se lee cada 100 ms): haz la marca más larga o prueba con el perfil normal. |
 | La calibración dice **FALLÓ: poco contraste** | El carrito no estaba centrado sobre la línea, estaba en el aire, o el giro es demasiado corto para que el sensor cruce la línea: sube `CALIB_TRAMO` (Parte 9.2). |
 | Al calibrar, el carrito gira tanto que se sale de la línea | Baja `CALIB_TRAMO` o `CALIB_VELOCIDAD` en `cerebro.py` y reinicia el servicio. |
@@ -533,7 +545,9 @@ arduino-cli upload  --fqbn esp32:esp32:esp32s3 -p <COMx> ESP32_S3_Esclavo
 | `giros` | sí / no | no | Activa las bifurcaciones |
 | `umbral` | 0–4095 | 2000 | Umbral manual de los sensores exteriores, usado solo mientras no hay calibración |
 | `bNeo` | 0–255 | 255 | Brillo del NeoPixel |
-| `bTCS` | 0–255 | 180 | Brillo del LED del TCS34725 |
+| `bTCS` | 0–255 | 180 | Brillo del LED del TCS34725. Cambiarlo borra las referencias de color |
+| `guardarColor` | `FONDO`, `LINEA`, `ROJO`, `VERDE`, `AZUL` | — | Guarda la lectura actual como referencia de esa superficie (solo detenido) |
+| `borrarColores` | 1 | — | Borra las referencias de color (solo detenido) |
 
 ### API HTTP
 

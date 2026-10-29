@@ -29,6 +29,7 @@
     .btn-arrancar:disabled { background: #455a64; color: #90a4ae; cursor: not-allowed; }
     .btn-cancelar { background: #37474f; color: white; width: 93%; font-size: 13px; padding: 8px; }
     .status-accion { background: rgba(255,171,0,0.25); color: #ffd740; }
+    .btn-ref { width: 18%; padding: 8px 2px; font-size: 11px; margin: 2px; color: white; }
     .calib-info { font-size: 13px; color: #aaa; margin-top: 8px; background: #141414; padding: 8px; border-radius: 4px; border: 1px solid #2a2a2a; }
     .calib-ok { color: #00e676; }
     .calib-mal { color: #ff5252; }
@@ -102,6 +103,20 @@
       <span>B: <strong id="valB" style="color:#40c4ff;">0</strong></span>
       <span>CLEAR: <strong id="valC" style="color:#ffd740;">0</strong></span>
     </div>
+    <!-- Referencias: con las cinco guardadas, cada lectura se clasifica como la más parecida -->
+    <div class="calib-info" style="text-align:left;">
+      Clasificación: <strong id="infoClasif">AUTOMÁTICA</strong><br>
+      <span id="infoRefs" style="font-size:11px;"></span>
+    </div>
+    <p style="font-size:12px; color:#aaa; margin:8px 0 4px 0;">Con el carrito detenido, pon el sensor sobre cada superficie y guarda su lectura:</p>
+    <div>
+      <button class="btn btn-ref" style="background:#757575;" onclick="guardarColor('FONDO')">FONDO</button>
+      <button class="btn btn-ref" style="background:#212121; border:1px solid #555;" onclick="guardarColor('LINEA')">LÍNEA</button>
+      <button class="btn btn-ref" style="background:#c62828;" onclick="guardarColor('ROJO')">ROJO</button>
+      <button class="btn btn-ref" style="background:#2e7d32;" onclick="guardarColor('VERDE')">VERDE</button>
+      <button class="btn btn-ref" style="background:#1565c0;" onclick="guardarColor('AZUL')">AZUL</button>
+    </div>
+    <button class="btn btn-cancelar" onclick="borrarColores()">BORRAR REFERENCIAS</button>
   </div>
 
   <div class="card">
@@ -159,6 +174,9 @@
       "RETROCEDER": "Retroceder 3 s",
     };
     const SELECTORES_ACCION = ['accionRojo', 'accionVerde', 'accionAzul'];
+    // Mismas claves que COLORES_REFERENCIA en cerebro.py
+    const REFERENCIAS = ['FONDO', 'LINEA', 'ROJO', 'VERDE', 'AZUL'];
+    let estadoActivo = false;
     let ultimoUptime = -1;
 
     function actualizar() {
@@ -189,6 +207,14 @@
           document.getElementById('valG').innerText = data.rgb.g;
           document.getElementById('valB').innerText = data.rgb.b;
           document.getElementById('valC').innerText = data.rgb.c;
+
+          let refs = data.coloresRef;
+          let faltan = REFERENCIAS.filter(k => !refs[k]);
+          document.getElementById('infoClasif').innerText = data.clasificacionPorReferencias
+            ? "POR REFERENCIAS"
+            : `AUTOMÁTICA (faltan: ${faltan.join(', ')})`;
+          document.getElementById('infoRefs').innerText = REFERENCIAS.filter(k => refs[k])
+            .map(k => `${k}: ${refs[k].join(' / ')}`).join(' · ');
 
           // Normalización RGB dinámica para el fondo CSS
           if (data.rgb.c > 50) {
@@ -263,6 +289,7 @@
             ? `ROJO → ${ACCIONES[a.ROJO]} · VERDE → ${ACCIONES[a.VERDE]} · AZUL → ${ACCIONES[a.AZUL]}`
             : "sin asignar";
           document.getElementById('infoUltimaAccion').innerText = data.ultimaAccion;
+          estadoActivo = data.activo;
           if (data.activo) ocultarAcciones();
 
           let badge = document.getElementById('statusBadge');
@@ -375,6 +402,19 @@
 
     function togglePerfil() {
       fetch(`/actualizar?rapido=${!estadoRapido ? 1 : 0}`, { method: 'POST' }).then(() => actualizar());
+    }
+
+    function guardarColor(clave) {
+      if (estadoActivo) {
+        alert('Para guardar referencias de color, el carrito debe estar detenido.');
+        return;
+      }
+      fetch(`/actualizar?guardarColor=${clave}`, { method: 'POST' }).then(() => actualizar());
+    }
+
+    function borrarColores() {
+      if (!confirm('¿Borrar las cinco referencias de color? Se volverá a la clasificación automática.')) return;
+      fetch('/actualizar?borrarColores=1', { method: 'POST' }).then(() => actualizar());
     }
 
     function calibrar() {
