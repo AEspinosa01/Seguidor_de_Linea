@@ -28,7 +28,9 @@ const unsigned long BAUDIOS_ENLACE = 460800;
 #define PIN_TCS_LED   13
 #define PIN_TCS_INT   14
 
-Adafruit_TCS34725 tcs = Adafruit_TCS34725(TCS34725_INTEGRATIONTIME_24MS, TCS34725_GAIN_4X);
+// Ganancia 16x: con 4x el fondo blanco solo daba ~730 cuentas de CLEAR y la línea ~60, y el
+// ruido producía lecturas de color falsas. Con 24 ms de integración el máximo es 10240 cuentas.
+Adafruit_TCS34725 tcs = Adafruit_TCS34725(TCS34725_INTEGRATIONTIME_24MS, TCS34725_GAIN_16X);
 bool tcsConectado = false;
 uint16_t rgbR = 0, rgbG = 0, rgbB = 0, rgbC = 0;
 

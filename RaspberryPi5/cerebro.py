@@ -74,6 +74,9 @@ COLORES_REFERENCIA = {  # Clave -> resultado que muestra el dashboard
 }
 PESO_TONO           = 10.0  # Peso del tono (R, G, B normalizados) frente al brillo en la distancia
 MUESTRAS_REFERENCIA = 5     # Lecturas (100 ms cada una) que se promedian al guardar una referencia
+# Sube cuando cambia algo del sensor que invalida las referencias guardadas en config.json
+# (1 = ganancia 4x, 2 = ganancia 16x). Las de otra versión se descartan al arrancar.
+VERSION_REFERENCIAS = 2
 
 # Valores por defecto (primer arranque o config.json borrado); los mismos que tenía la NVS
 PARAMETROS_POR_DEFECTO = {
@@ -91,14 +94,7 @@ PARAMETROS_POR_DEFECTO = {
     "umbral": 2000,
     "bNeo": 255,
     "bTCS": 255,
-    # Lecturas reales de la pista con el LED del TCS a 255 (r, g, b, clear)
-    "coloresRef": {
-        "FONDO": [343, 218, 168, 727],
-        "LINEA": [33, 22, 18, 60],
-        "ROJO": [280, 52, 55, 353],
-        "VERDE": [60, 85, 45, 184],
-        "AZUL": [55, 81, 92, 213],
-    },
+    "coloresRef": {},  # Se guardan desde el dashboard; sin ellas los colores no disparan acciones
 }
 
 
@@ -279,9 +275,13 @@ class Cerebro:
         self.brilloNeoPixel = leer("bNeo", int)
         self.brilloLED_TCS = leer("bTCS", int)
 
-        # Referencias de color: solo se aceptan claves conocidas con cuatro valores enteros
+        # Referencias de color: solo se aceptan claves conocidas con cuatro valores enteros,
+        # y solo si se tomaron con la configuración actual del sensor
         self.coloresRef = {}
         referencias = datos.get("coloresRef", PARAMETROS_POR_DEFECTO["coloresRef"])
+        if datos.get("versionReferencias") != VERSION_REFERENCIAS and referencias:
+            print("-> Referencias de color tomadas con otra ganancia del sensor: descartadas.")
+            referencias = {}
         if isinstance(referencias, dict):
             for clave, valores in referencias.items():
                 if clave in COLORES_REFERENCIA and isinstance(valores, list) and len(valores) == 4:
@@ -307,6 +307,7 @@ class Cerebro:
             "bNeo": self.brilloNeoPixel,
             "bTCS": self.brilloLED_TCS,
             "coloresRef": self.coloresRef,
+            "versionReferencias": VERSION_REFERENCIAS,
         }
         # Escritura atómica: un corte de corriente no deja el archivo a medias
         temporal = self.archivoConfig + ".tmp"

@@ -395,7 +395,7 @@ El campo **Umbral manual** solo se usa mientras no hay ninguna calibración (por
 **9.3 Sensor de color y referencias** (necesario para las acciones por color)
 
 1. **Brillo del LED.** Ajusta **Brillo TCS LED**: si sobre el fondo muestra **SATURADO (BAJAR LED)** o CLEAR se acerca a 9800, bájalo. Guarda. Hazlo **antes** del paso 2: al cambiar el brillo del LED, las referencias se borran solas.
-2. **Guardar referencias.** El programa ya trae referencias medidas en la pista con el LED a 255 (fondo, línea, rojo, verde y azul), así que la primera vez puede bastar con comprobarlas (paso 4). Para tomarlas de nuevo (otra pista, otra luz, otro brillo del LED), con el carrito **detenido**, en la tarjeta *Sensor de Color RGB*:
+2. **Guardar referencias.** Con el carrito **detenido**, en la tarjeta *Sensor de Color RGB*:
    1. Pon el sensor sobre el **fondo blanco**, espera un segundo (para que el valor se estabilice) y pulsa **FONDO**.
    2. Repite sobre la **línea negra** (botón **LÍNEA**) y sobre cada marca de color (**ROJO**, **VERDE** y **AZUL**).
 

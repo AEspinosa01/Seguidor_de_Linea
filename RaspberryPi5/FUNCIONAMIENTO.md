@@ -364,21 +364,25 @@ distancia = PESO_TONO · (ΔR² + ΔG² + ΔB²)  +  Δbrillo²      (PESO_TONO 
 
 El tono pesa más para que los bordes entre línea y fondo (grises, con el mismo tono que el fondo) se clasifiquen como fondo o línea y no como un color.
 
-Con pocas cuentas, como sobre la línea negra (R 33, G 22, B 18), el tono es casi puro ruido. Por eso su peso baja en proporción al brillo cuando la lectura es más oscura que el color de referencia más oscuro, y en ese caso decide sobre todo el brillo. Esto evita que el ruido sobre la línea se lea como VERDE.
+Con pocas cuentas, como sobre la línea negra, el tono es casi puro ruido. Por eso su peso baja en proporción al brillo cuando la lectura es más oscura que el color de referencia más oscuro, y en ese caso decide sobre todo el brillo. Esto evita que el ruido sobre la línea se lea como un color.
 
 Una lectura con CLEAR > 9800 sigue saliendo `SATURADO (BAJAR LED)`.
 
-**Referencias iniciales.** Si `config.json` no tiene referencias, se usan las medidas en la pista con el LED del TCS a 255:
+**Ganancia del sensor: 16x.** El ESP32 configura el TCS34725 con integración de 24 ms (máximo 10240 cuentas) y ganancia **16x**.
 
-| Referencia | R | G | B | CLEAR |
+Con la ganancia anterior, 4x, y el LED a 255, las lecturas eran muy bajas:
+
+| Superficie | R | G | B | CLEAR |
 |---|---|---|---|---|
-| `FONDO` (blanco) | 343 | 218 | 168 | 727 |
-| `LINEA` (negro) | 33 | 22 | 18 | 60 |
-| `ROJO` | 280 | 52 | 55 | 353 |
-| `VERDE` | 60 | 85 | 45 | 184 |
-| `AZUL` | 55 | 81 | 92 | 213 |
+| Fondo blanco | 343 | 218 | 168 | 727 |
+| Línea negra | 33 | 22 | 18 | 60 |
+| Rojo | 280 | 52 | 55 | 353 |
+| Verde | 60 | 85 | 45 | 184 |
+| Azul | 55 | 81 | 92 | 213 |
 
-Con estos valores, la simulación con ruido de ±10 % y ±4 cuentas no tuvo ningún fallo en 10 000 lecturas, y ningún borde entre dos superficies dio un color que no fuera una de las dos (como mucho, NEGRO, que no dispara nada).
+Con tan pocas cuentas, unas pocas de ruido bastaban para leer el fondo o la línea como un color. Con 16x las lecturas son unas 4 veces mayores (el blanco, unas 2900 de CLEAR, lejos de la saturación). En la simulación con estos valores, un ruido de ±8 cuentas daba 79 lecturas falsas de cada 15 000 con 4x y ninguna con 16x.
+
+**Las referencias dependen de la ganancia.** `VERSION_REFERENCIAS` (en `cerebro.py`) identifica la configuración del sensor con la que se tomaron, y se guarda en `config.json` como `versionReferencias`. Al arrancar se descartan las referencias de otra versión o sin versión (las de 4x). Si se vuelve a cambiar la ganancia o el tiempo de integración en el ESP32, hay que subir `VERSION_REFERENCIAS`.
 
 **Sin las cinco referencias** se usa `identificarColor()` con los umbrales fijos de la tabla anterior, y los colores **no disparan acciones** (sección 5.6), porque esa clasificación confunde el fondo blanco con ROJO. El dashboard indica cuáles faltan y lo avisa en el panel de acciones.
 
@@ -455,8 +459,8 @@ Valores por defecto (primer arranque o archivo borrado), los mismos que tenía l
 | `giros` | false |
 | `umbral` | 2000 |
 | `bNeo` | 255 |
-| `bTCS` | 255 (antes 180; 255 es el brillo con el que se midieron las referencias iniciales) |
-| `coloresRef` | Las lecturas de la pista de la sección 6.1 |
+| `bTCS` | 255 (antes 180) |
+| `coloresRef` | `{}` (sin referencias: los colores no disparan acciones hasta guardarlas, sección 6.1) |
 
 Los parámetros que había guardados en la NVS del ESP32 **no se migran solos**. Si tenías un ajuste fino, cópialo desde el dashboard antiguo antes de reprogramar el ESP32, o escríbelo en el dashboard nuevo.
 
