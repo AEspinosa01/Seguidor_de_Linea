@@ -163,7 +163,7 @@ El ESP32 marca el ritmo: cada trama `S` (100 Hz) dispara un paso de control en l
 - **Sin tramas `S` durante 0,5 s**: la Pi da el enlace por perdido y detiene el robot.
 - **Sin órdenes `M` durante 200 ms**: el ESP32 para los motores por su cuenta y pone el NeoPixel en naranja. Cuando vuelven las órdenes, recupera el último color que mandó la Pi.
 
-Tras cualquier corte hay que volver a pulsar **INICIAR**. Con el enlace caído, INICIAR no hace nada.
+Tras cualquier corte hay que volver a pulsar **INICIAR** (y **CALIBRAR** antes, si la calibración ya se usó o se canceló). Con el enlace caído, INICIAR no hace nada.
 
 ---
 
@@ -173,7 +173,9 @@ Tras cualquier corte hay que volver a pulsar **INICIAR**. Con el enlace caído, 
 
 ```mermaid
 flowchart TD
-    A[Trama S: 7 IR] --> B{¿Robot activo?}
+    A[Trama S: 7 IR] --> K{¿Calibrando?}
+    K -- Sí --> L[Avanzar calibración:<br/>girar y medir mín/máx]
+    K -- No --> B{¿Robot activo?}
     B -- No --> Z[M,0,0]
     B -- Sí --> G{¿Giro en curso?}
     G -- Sí --> H[Avanzar maniobra de giro]
@@ -224,7 +226,8 @@ Ejemplo con los valores por defecto (Kp = 20, Kd = 12, base = 110): con un error
 
 Igual que antes:
 
-- Un sensor exterior **por debajo de `umbralGiro`** guarda la dirección del próximo giro: izquierdo → `-1`, derecho → `+1`. Por defecto es izquierda. La memoria se actualiza siempre que el robot está activo, aunque las bifurcaciones estén desactivadas.
+- Un sensor exterior **por debajo de su umbral** guarda la dirección del próximo giro: izquierdo → `-1`, derecho → `+1`. Por defecto es izquierda. La memoria se actualiza siempre que el robot está activo, aunque las bifurcaciones estén desactivadas.
+- Cada sensor exterior tiene su propio umbral (`umbralIzq`, `umbralDer`), que fija la calibración (sección 5.5). Antes de la primera calibración correcta los dos usan el umbral manual `umbralGiro`.
 - Hay **intersección** cuando los dos laterales digitales ven línea a la vez.
 
 ### 5.4 Maniobra de giro (ahora no bloqueante)
@@ -241,6 +244,35 @@ La secuencia y los tiempos son los mismos que en `ejecutarGiro()` original:
 Al terminar, los motores se detienen, se reinician el error y la integral, y la memoria vuelve a izquierda.
 
 La diferencia es que ahora es una **máquina de estados** que avanza una vez por trama `S`, sin `delay()`. Mientras gira, el dashboard sigue respondiendo y **PARAR cancela el giro al instante**. El sensor central se comprueba cada 10 ms (antes cada 5 ms). Las constantes de tiempo están al principio de `cerebro.py` (`GIRO_PARADA`, `GIRO_AVANCE`, `GIRO_CIEGO`, `GIRO_BUSQUEDA_MAX`).
+
+### 5.5 Calibración de los sensores exteriores
+
+Los sensores exteriores son analógicos y su lectura cambia con la pista, la luz y la altura. Por eso **antes de cada intento** hay que calibrarlos con el botón **CALIBRAR** del dashboard. INICIAR no funciona sin una calibración correcta, y cada calibración sirve para **un solo** INICIAR: después de PARAR hay que volver a calibrar.
+
+**Cómo se hace.** Con el carrito detenido y centrado sobre la línea, `iniciarCalibracion()` arranca una máquina de estados no bloqueante (como el giro) que avanza una vez por trama `S`:
+
+1. El carrito gira sobre sí mismo a `CALIB_VELOCIDAD`. Cada ciclo es: izquierda `CALIB_TRAMO` s, derecha 2·`CALIB_TRAMO` s e izquierda `CALIB_TRAMO` s, de modo que acaba donde empezó. Al girar a la izquierda el sensor exterior derecho cruza la línea, y al girar a la derecha el izquierdo.
+2. En cada trama se guardan el mínimo y el máximo de cada sensor exterior.
+3. Al cerrar cada ciclo (carrito centrado) se evalúa la muestra:
+   - Si se han hecho al menos `CALIB_CICLOS_MIN` ciclos y los **dos** sensores tienen un contraste (máximo − mínimo) de al menos `CALIB_CONTRASTE_MIN`, la calibración es **correcta**: el umbral de cada sensor pasa a ser el punto medio entre su mínimo y su máximo, y se habilita INICIAR.
+   - Si se llega a `CALIB_CICLOS_MAX` ciclos sin ese contraste, la calibración **falla**: el carrito se para, se conservan los umbrales anteriores y el dashboard muestra el contraste obtenido. INICIAR sigue bloqueado.
+4. PARAR, la pérdida del enlace o un reinicio del ESP32 cancelan la calibración.
+
+Durante la calibración el NeoPixel se pone **azul** y el dashboard muestra **CALIBRANDO SENSORES** con el mínimo y el máximo de cada sensor en vivo.
+
+Constantes, al principio de `cerebro.py`:
+
+| Constante | Valor | Significado |
+|---|---|---|
+| `CALIB_VELOCIDAD` | 90 | PWM de las ruedas al girar (limitado por `velocidadMax`) |
+| `CALIB_TRAMO` | 0,30 s | Tiempo girando desde el centro hacia un lado |
+| `CALIB_CICLOS_MIN` | 2 | Ciclos mínimos antes de aceptar la muestra |
+| `CALIB_CICLOS_MAX` | 6 | Ciclos tras los que la calibración falla |
+| `CALIB_CONTRASTE_MIN` | 600 | Diferencia mínima máximo − mínimo de cada sensor (cuentas del ADC) |
+
+**Ajuste de `CALIB_TRAMO`.** El giro de cada lado debe ser lo bastante amplio para que el sensor exterior del lado contrario pase por encima de la línea. Si la calibración falla por poco contraste en un sensor, sube `CALIB_TRAMO` (o `CALIB_VELOCIDAD`). Si el carrito gira demasiado y se pierde, bájalo. Tras editar `cerebro.py`, reinicia el servicio (`sudo systemctl restart seguidor`).
+
+Los umbrales calibrados no se guardan en `config.json`: tras reiniciar la Pi hay que calibrar de nuevo, como antes de cualquier intento.
 
 ---
 
@@ -268,6 +300,8 @@ Se abre en `http://<IP-de-la-Pi>/`. Es el mismo panel que antes; consulta el est
 - **Enlace ESP32**: CONECTADO / SIN CONEXIÓN.
 - **Uptime de la Pi** y **contadores de tramas erróneas** (las que recibió la Pi / las que recibió el ESP32).
 - El estado muestra **GIRANDO EN BIFURCACIÓN** durante la maniobra.
+- Botón **CALIBRAR SENSORES EXTERIORES** y recuadro con el resultado de la calibración y el mínimo, máximo y umbral de cada sensor exterior (sección 5.5). El estado muestra **CALIBRANDO SENSORES** mientras dura.
+- Los recuadros MEM. IZQ y MEM. DER se iluminan según el umbral propio de cada sensor.
 - El banner rojo de reinicio se refiere al ESP32 (su uptime bajó).
 
 ### 7.1 Endpoints HTTP
@@ -282,9 +316,10 @@ Parámetros de `/actualizar` (los mismos que antes):
 
 | Parámetro | Efecto | ¿Se guarda? |
 |---|---|---|
-| `activo` (0/1) | Arranca o detiene el robot y cambia el LED. Sin enlace, no arranca | No |
+| `activo` (0/1) | Arranca o detiene el robot y cambia el LED. Sin enlace o sin una calibración correcta pendiente de usar, no arranca. `0` también cancela una calibración en curso | No |
+| `calibrar` (1) | Inicia la calibración de los sensores exteriores (solo con enlace y el robot detenido) | No |
 | `giros` (0/1) | Activa o desactiva las bifurcaciones | Sí |
-| `umbral` | Umbral de los sensores analógicos | Sí |
+| `umbral` | Umbral manual de los sensores analógicos, usado solo mientras no hay calibración | Sí |
 | `kp`, `ki`, `kd` | Constantes del PID | Sí |
 | `vBase`, `vMax` | Velocidad base y máxima (0–255) | Sí |
 | `balance` | Trim izquierda/derecha | Sí |
@@ -294,7 +329,7 @@ Parámetros de `/actualizar` (los mismos que antes):
 
 Los valores fuera de rango se recortan igual que antes: `umbral` 0–4095, `vBase` y `vMax` 0–255, `balance` -100 a 100, `fPwm` 100–40000 Hz y los brillos 0–255. Kp, Ki y Kd no tienen límite. Un texto no numérico cuenta como 0, como hacía `toInt()` / `toFloat()`.
 
-`/estado` devuelve los mismos campos que antes más `enlace`, `girando`, `tcs`, `tramasMalasPi`, `tramasMalasESP` y `uptimePi`. `uptime` y `causaRst` son los del ESP32.
+`/estado` devuelve los mismos campos que antes más `enlace`, `girando`, `tcs`, `tramasMalasPi`, `tramasMalasESP` y `uptimePi`, y los de la calibración: `calibrando`, `calibrado` (hay una calibración correcta sin usar), `resultadoCalib`, `calib` (`minIzq`, `maxIzq`, `minDer`, `maxDer`), `umbralIzq` y `umbralDer` (umbrales en uso). `uptime` y `causaRst` son los del ESP32.
 
 ---
 
@@ -329,6 +364,7 @@ Los parámetros que había guardados en la NVS del ESP32 **no se migran solos**.
 | Color | Significado |
 |---|---|
 | 🟠 Naranja | ESP32 arrancando, esperando a la Pi o sin órdenes de la Pi (failsafe) |
+| 🔵 Azul | Calibrando los sensores exteriores |
 | 🔴 Rojo | Pi conectada, robot detenido |
 | 🟢 Verde | Robot corriendo |
 
@@ -356,7 +392,7 @@ Los parámetros que había guardados en la NVS del ESP32 **no se migran solos**.
 ## 11. Guía rápida de ajuste
 
 1. Con el robot **detenido**, pásalo sobre la línea y comprueba en el dashboard que cada sensor se enciende donde corresponde.
-2. Ajusta el **umbral** mirando los valores de los sensores analógicos sobre la marca y fuera de ella. Pon el umbral entre ambos valores.
+2. Con el carrito centrado sobre la línea, pulsa **CALIBRAR** y comprueba que termina en **OK**. Si falla, ajusta `CALIB_TRAMO` (sección 5.5). Repite la calibración antes de cada INICIAR.
 3. Empieza con `Ki = 0` y `Kd = 0`. Sube **Kp** hasta que el robot siga la línea aunque oscile.
 4. Sube **Kd** para reducir la oscilación.
 5. Usa **Ki** solo si el robot queda siempre desplazado hacia un lado. Normalmente basta con el **balance**.

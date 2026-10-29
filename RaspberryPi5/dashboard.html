@@ -20,6 +20,10 @@
     .btn-stop { background: #d50000; color: white; }
     .btn-save { background: #29b6f6; color: black; width: 95%; margin-top: 10px; }
     .btn-toggle { background: #ff9800; color: white; width: 100%; margin-top: 5px; }
+    .btn-calib { background: #2962ff; color: white; width: 93%; }
+    .calib-info { font-size: 13px; color: #aaa; margin-top: 8px; background: #141414; padding: 8px; border-radius: 4px; border: 1px solid #2a2a2a; }
+    .calib-ok { color: #00e676; }
+    .calib-mal { color: #ff5252; }
     .input-group { display: flex; justify-content: space-between; align-items: center; margin: 10px 0; }
     input[type="number"] { width: 85px; padding: 6px; border-radius: 4px; border: 1px solid #444; background: #2a2a2a; color: #fff; text-align: center; }
     .status { font-weight: bold; padding: 6px 12px; border-radius: 20px; display: inline-block; margin-bottom: 10px; }
@@ -31,6 +35,7 @@
     .enlace-ok { color: #00e676; }
     .enlace-mal { color: #ff5252; }
     .status-girando { background: rgba(57,73,171,0.4); color: #9fa8da; }
+    .status-calibrando { background: rgba(41,98,255,0.3); color: #82b1ff; }
     @keyframes blink { 50% { opacity: 0.6; } }
     hr { border: 1px solid #333; margin: 15px 0; }
   </style>
@@ -56,6 +61,12 @@
     <div>
       <button class="btn btn-start" onclick="toggleRobot(true)">INICIAR</button>
       <button class="btn btn-stop" onclick="toggleRobot(false)">PARAR</button>
+      <button class="btn btn-calib" onclick="calibrar()">CALIBRAR SENSORES EXTERIORES</button>
+    </div>
+    <div class="calib-info">
+      Calibración: <strong id="infoCalib">PENDIENTE</strong><br>
+      MEM. IZQ: mín <strong id="calMinIzq">-</strong> · máx <strong id="calMaxIzq">-</strong> · umbral <strong id="calUmbralIzq">-</strong><br>
+      MEM. DER: mín <strong id="calMinDer">-</strong> · máx <strong id="calMaxDer">-</strong> · umbral <strong id="calUmbralDer">-</strong>
     </div>
   </div>
 
@@ -85,7 +96,7 @@
     
     <div style="background: #2a2a2a; padding: 10px; border-radius: 6px; margin-top: 10px;">
       <h4 style="margin: 0 0 10px 0; color: #29b6f6;">Configuración de Memoria</h4>
-      <div class="input-group"><label>Umbral Negro (Aprox 2000):</label><input type="number" id="umbral" min="0" max="4095"></div>
+      <div class="input-group"><label>Umbral manual (solo sin calibrar):</label><input type="number" id="umbral" min="0" max="4095"></div>
       <button id="btnGiros" class="btn btn-toggle" onclick="toggleGiros()">BIFURCACIONES: DESACTIVADAS</button>
     </div>
   </div>
@@ -112,6 +123,7 @@
   <script>
     let cargadoInicial = false;
     let estadoGiros = false;
+    let estadoCalibrado = false;
     let ultimoUptime = -1;
 
     function actualizar() {
@@ -171,7 +183,8 @@
             val.innerText = data.ir[i];
             
             if (i === 0 || i === 6) {
-                if (data.ir[i] < data.umbral) box.classList.add('ir-active');
+                let umbral = (i === 0) ? data.umbralIzq : data.umbralDer;
+                if (data.ir[i] < umbral) box.classList.add('ir-active');
                 else box.classList.remove('ir-active');
             } else {
                 if (data.ir[i] === 1) box.classList.add('ir-active');
@@ -188,8 +201,32 @@
               badgeGiro.style.background = "#8e24aa";
           }
 
+          // ---CALIBRACIÓN DE LOS SENSORES EXTERIORES---
+          estadoCalibrado = data.calibrado;
+          let infoCalib = document.getElementById('infoCalib');
+          if (data.calibrado) {
+            infoCalib.innerText = "OK (lista para INICIAR)";
+            infoCalib.className = "calib-ok";
+          } else if (data.calibrando) {
+            infoCalib.innerText = "CALIBRANDO...";
+            infoCalib.className = "";
+          } else {
+            infoCalib.innerText = data.resultadoCalib === "OK" ? "PENDIENTE (calibra antes de cada intento)" : data.resultadoCalib;
+            infoCalib.className = "calib-mal";
+          }
+          let hayMuestras = data.resultadoCalib !== "PENDIENTE";
+          document.getElementById('calMinIzq').innerText = hayMuestras ? data.calib.minIzq : "-";
+          document.getElementById('calMaxIzq').innerText = hayMuestras ? data.calib.maxIzq : "-";
+          document.getElementById('calMinDer').innerText = hayMuestras ? data.calib.minDer : "-";
+          document.getElementById('calMaxDer').innerText = hayMuestras ? data.calib.maxDer : "-";
+          document.getElementById('calUmbralIzq').innerText = data.umbralIzq;
+          document.getElementById('calUmbralDer').innerText = data.umbralDer;
+
           let badge = document.getElementById('statusBadge');
-          if (data.activo && data.girando) {
+          if (data.calibrando) {
+            badge.innerText = "ESTADO: CALIBRANDO SENSORES";
+            badge.className = "status status-calibrando";
+          } else if (data.activo && data.girando) {
             badge.innerText = "ESTADO: GIRANDO EN BIFURCACIÓN";
             badge.className = "status status-girando";
           } else if (data.activo) {
@@ -228,7 +265,15 @@
     }
 
     function toggleRobot(estado) {
+      if (estado && !estadoCalibrado) {
+        alert('Calibra los sensores exteriores antes de cada intento (botón CALIBRAR).');
+        return;
+      }
       fetch(`/actualizar?activo=${estado ? 1 : 0}`, { method: 'POST' }).then(() => actualizar());
+    }
+
+    function calibrar() {
+      fetch('/actualizar?calibrar=1', { method: 'POST' }).then(() => actualizar());
     }
     
     function toggleGiros() {

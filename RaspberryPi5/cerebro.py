@@ -37,6 +37,16 @@ GIRO_AVANCE       = 0.150  # Avanzar recto para centrar el eje sobre el cruce
 GIRO_CIEGO        = 0.250  # Girar a ciegas para salir de la línea actual
 GIRO_BUSQUEDA_MAX = 2.0    # Seguir girando hasta que el centro vea línea
 
+# --- CALIBRACIÓN DE LOS SENSORES EXTERIORES ---
+# El carrito gira sobre sí mismo para que los dos sensores exteriores crucen la
+# línea. Cada ciclo: izquierda 1 tramo, derecha 2 tramos e izquierda 1 tramo,
+# así termina centrado donde empezó.
+CALIB_VELOCIDAD     = 90    # PWM de las ruedas al girar
+CALIB_TRAMO         = 0.30  # s girando desde el centro hacia un lado
+CALIB_CICLOS_MIN    = 2     # Ciclos mínimos antes de dar la muestra por buena
+CALIB_CICLOS_MAX    = 6     # Si tras estos ciclos no hay contraste, la calibración falla
+CALIB_CONTRASTE_MIN = 600   # Diferencia mínima entre máximo y mínimo de cada sensor (cuentas del ADC)
+
 # Valores por defecto (primer arranque o config.json borrado); los mismos que tenía la NVS
 PARAMETROS_POR_DEFECTO = {
     "kp": 20.0,
@@ -137,6 +147,17 @@ class Cerebro:
         self.umbralGiro = 2000
         self.direccionProximoGiro = -1
 
+        # --- CALIBRACIÓN DE LOS SENSORES EXTERIORES ---
+        self.calibrando = False
+        self.calibracionValida = False  # Una calibración correcta habilita un único INICIAR
+        self.inicioCalibracion = 0.0
+        self.ciclosCalibracion = 0
+        self.calibMin = [4095, 4095]    # [izquierdo, derecho]
+        self.calibMax = [0, 0]
+        self.umbralIzq = None           # None = sin calibrar: se usa umbralGiro
+        self.umbralDer = None
+        self.resultadoCalibracion = "PENDIENTE"
+
         self.error = 0
         self.ultimoError = 0
         self.integral = 0.0
@@ -232,7 +253,9 @@ class Cerebro:
         self.comandosPendientes.append(armarTrama(cuerpo))
 
     def actualizarLEDEstado(self):
-        if self.robotActivo:
+        if self.calibrando:
+            self.encolar(f"N,0,0,{self.brilloNeoPixel}")
+        elif self.robotActivo:
             self.encolar(f"N,0,{self.brilloNeoPixel},0")
         else:
             self.encolar(f"N,{self.brilloNeoPixel},0,0")
@@ -245,6 +268,7 @@ class Cerebro:
     def detenerRobot(self):
         self.robotActivo = False
         self.faseGiro = None
+        self.cancelarCalibracion()
         self.actualizarLEDEstado()
 
     def enlaceListo(self):
@@ -306,6 +330,7 @@ class Cerebro:
                 self.esp32Detectado = True
                 self.robotActivo = False
                 self.faseGiro = None
+                self.cancelarCalibracion()
                 self.enviarConfiguracionESP()
                 print(f"-> ESP32 conectado. Causa de su último reinicio: {campos[4]}")
             self.uptimeESP = uptime
@@ -329,6 +354,7 @@ class Cerebro:
         self.comandosPendientes.clear()
         self.robotActivo = False
         self.faseGiro = None
+        self.cancelarCalibracion()
 
     def tomarSalida(self, motores, ahora):
         """Bytes a escribir en el puerto: la orden de motores primero y luego lo pendiente."""
@@ -348,6 +374,9 @@ class Cerebro:
     def pasoControl(self, ahora):
         extIzq, irLatIzq, irCentIzq, irCentro, irCentDer, irLatDer, extDer = self.lecturasIR
 
+        if self.calibrando:
+            return self.avanzarCalibracion(extIzq, extDer, ahora)
+
         if not self.robotActivo:
             self.faseGiro = None
             return self.moverMotores(0, 0)
@@ -355,9 +384,10 @@ class Cerebro:
         if self.faseGiro is not None:
             return self.avanzarGiro(irCentro, ahora)
 
-        if extIzq < self.umbralGiro:
+        umbralIzq, umbralDer = self.umbralesExteriores()
+        if extIzq < umbralIzq:
             self.direccionProximoGiro = -1
-        if extDer < self.umbralGiro:
+        if extDer < umbralDer:
             self.direccionProximoGiro = 1
 
         interseccionDetectada = irLatIzq == 1 and irLatDer == 1
@@ -428,11 +458,79 @@ class Cerebro:
         return self.moverMotores(self.velocidadBase, -self.velocidadBase)
 
     # -----------------------------------------------------------------
+    # Calibración de los sensores exteriores (máquina de estados no
+    # bloqueante, como el giro): mide el mínimo y el máximo de cada sensor
+    # y pone el umbral de cada uno en el punto medio
+    # -----------------------------------------------------------------
+
+    def umbralesExteriores(self):
+        if self.umbralIzq is None:
+            return self.umbralGiro, self.umbralGiro  # Sin calibrar: umbral manual
+        return self.umbralIzq, self.umbralDer
+
+    def iniciarCalibracion(self, ahora):
+        self.calibrando = True
+        self.calibracionValida = False
+        self.inicioCalibracion = ahora
+        self.ciclosCalibracion = 0
+        self.calibMin = [4095, 4095]
+        self.calibMax = [0, 0]
+        self.resultadoCalibracion = "CALIBRANDO..."
+        self.actualizarLEDEstado()
+
+    def avanzarCalibracion(self, extIzq, extDer, ahora):
+        for i, valor in enumerate((extIzq, extDer)):
+            self.calibMin[i] = min(self.calibMin[i], valor)
+            self.calibMax[i] = max(self.calibMax[i], valor)
+
+        duracionCiclo = 4 * CALIB_TRAMO
+        transcurrido = ahora - self.inicioCalibracion
+        ciclos = int(transcurrido // duracionCiclo)
+
+        # Al cerrar cada ciclo el carrito vuelve a estar centrado: se evalúa la muestra
+        if ciclos > self.ciclosCalibracion:
+            self.ciclosCalibracion = ciclos
+            contrastes = [self.calibMax[i] - self.calibMin[i] for i in range(2)]
+            if ciclos >= CALIB_CICLOS_MIN and min(contrastes) >= CALIB_CONTRASTE_MIN:
+                self.terminarCalibracion(True)
+                return self.moverMotores(0, 0)
+            if ciclos >= CALIB_CICLOS_MAX:
+                self.terminarCalibracion(False)
+                return self.moverMotores(0, 0)
+
+        t = transcurrido % duracionCiclo
+        if CALIB_TRAMO <= t < 3 * CALIB_TRAMO:
+            return self.moverMotores(CALIB_VELOCIDAD, -CALIB_VELOCIDAD)  # Derecha
+        return self.moverMotores(-CALIB_VELOCIDAD, CALIB_VELOCIDAD)      # Izquierda
+
+    def terminarCalibracion(self, exito):
+        self.calibrando = False
+        contrastes = [self.calibMax[i] - self.calibMin[i] for i in range(2)]
+        if exito:
+            self.umbralIzq = (self.calibMin[0] + self.calibMax[0]) // 2
+            self.umbralDer = (self.calibMin[1] + self.calibMax[1]) // 2
+            self.calibracionValida = True
+            self.resultadoCalibracion = "OK"
+            print(f"-> Calibración correcta: umbral izq {self.umbralIzq}, der {self.umbralDer}")
+        else:
+            # Se conservan los umbrales anteriores, pero no habilita INICIAR
+            self.resultadoCalibracion = (f"FALLÓ: poco contraste (izq {contrastes[0]}, "
+                                         f"der {contrastes[1]}; mínimo {CALIB_CONTRASTE_MIN})")
+            print(f"! Calibración fallida: contraste izq {contrastes[0]}, der {contrastes[1]}")
+        self.actualizarLEDEstado()
+
+    def cancelarCalibracion(self):
+        if self.calibrando:
+            self.calibrando = False
+            self.resultadoCalibracion = "CANCELADA"
+
+    # -----------------------------------------------------------------
     # Dashboard
     # -----------------------------------------------------------------
 
     def estado(self):
         with self.lock:
+            umbralIzq, umbralDer = self.umbralesExteriores()
             return {
                 "ir": list(self.lecturasIR),
                 "rgb": {"r": self.rgbR, "g": self.rgbG, "b": self.rgbB, "c": self.rgbC},
@@ -442,6 +540,15 @@ class Cerebro:
                 "umbral": self.umbralGiro,
                 "proxGiro": self.direccionProximoGiro,
                 "girando": self.faseGiro is not None,
+                "calibrando": self.calibrando,
+                "calibrado": self.calibracionValida,
+                "resultadoCalib": self.resultadoCalibracion,
+                "calib": {
+                    "minIzq": self.calibMin[0], "maxIzq": self.calibMax[0],
+                    "minDer": self.calibMin[1], "maxDer": self.calibMax[1],
+                },
+                "umbralIzq": umbralIzq,
+                "umbralDer": umbralDer,
                 "kp": self.Kp,
                 "ki": self.Ki,
                 "kd": self.Kd,
@@ -465,17 +572,25 @@ class Cerebro:
             huboCambioParametros = False
 
             if "activo" in args:
-                nuevoEstado = aEntero(args["activo"]) == 1 and self.enlaceListo()
-                if nuevoEstado and not self.robotActivo:
-                    # Arranque limpio: descarta el estado PID de la carrera anterior
-                    self.error = 0
-                    self.ultimoError = 0
-                    self.integral = 0
-                    self.derivativa = 0
-                self.robotActivo = nuevoEstado
-                if not nuevoEstado:
+                if aEntero(args["activo"]) == 1:
+                    # Cada intento exige una calibración correcta previa, que se consume al arrancar
+                    puedeArrancar = self.enlaceListo() and self.calibracionValida and not self.calibrando
+                    if puedeArrancar and not self.robotActivo:
+                        # Arranque limpio: descarta el estado PID de la carrera anterior
+                        self.error = 0
+                        self.ultimoError = 0
+                        self.integral = 0
+                        self.derivativa = 0
+                        self.robotActivo = True
+                        self.calibracionValida = False
+                else:
+                    self.robotActivo = False
                     self.faseGiro = None
+                    self.cancelarCalibracion()
                 self.actualizarLEDEstado()
+            if "calibrar" in args and aEntero(args["calibrar"]) == 1:
+                if self.enlaceListo() and not self.robotActivo and not self.calibrando:
+                    self.iniciarCalibracion(time.monotonic())
             if "giros" in args:
                 self.girosHabilitados = aEntero(args["giros"]) == 1
                 huboCambioParametros = True

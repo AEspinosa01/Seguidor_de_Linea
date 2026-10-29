@@ -18,6 +18,7 @@ Las dos placas se comunican por **UART a 460800 baudios** con un protocolo de te
 
 - **PID a 100 Hz**: el ESP32 envía los 7 sensores IR cada 10 ms y la Pi responde con las velocidades de los motores.
 - **Bifurcaciones con memoria**: los sensores exteriores analógicos recuerdan hacia qué lado girar en la próxima intersección.
+- **Calibración antes de cada intento**: el carrito gira sobre sí mismo, mide el mínimo y el máximo de cada sensor exterior y fija un umbral propio para cada uno.
 - **Giro no bloqueante**: la maniobra en la intersección es una máquina de estados; el dashboard y el botón PARAR funcionan durante el giro.
 - **Sensor de color TCS34725**: clasificación en rojo, verde, azul, negro, blanco o saturado (solo informativa, no afecta al movimiento).
 - **Dashboard web** en la Pi: sensores en vivo, estado del enlace, diagnóstico y ajuste de todos los parámetros.
@@ -81,9 +82,9 @@ flowchart LR
 - **Hilo serie (`bucleEnlace`)**: lee las tramas del ESP32. Cada trama `S` ejecuta `pasoControl()` y la respuesta `M` se escribe de inmediato, seguida de las órdenes pendientes. Si el puerto falla, reintenta abrirlo solo.
 - **Servidor HTTP (`ThreadingHTTPServer`)**: sirve el dashboard y cambia parámetros. No escribe en el puerto: encola las órdenes con `encolar()`.
 
-En cada paso de control, si el robot está activo:
+En cada paso de control, si hay una calibración en curso, avanza la máquina de estados de la calibración. Si no, y el robot está activo:
 1. Si hay un giro en curso, avanza la máquina de estados del giro.
-2. Si un sensor exterior baja de `umbralGiro`, recuerda la dirección del próximo giro (izquierda por defecto).
+2. Si un sensor exterior baja de su umbral (el calibrado), recuerda la dirección del próximo giro (izquierda por defecto).
 3. Si las bifurcaciones están activas y los dos laterales ven línea, empieza el giro.
 4. Si no, calcula el error (promedio ponderado `-4, -2, 0, +2, +4` de los 5 IR digitales, entre -4 y +4) y aplica el PID:
 
@@ -97,6 +98,8 @@ velDer = (velocidadBase - balance) - correccion      → limitadas a ±velocidad
 ```
 
 La maniobra de giro pasa por `PARADA` (100 ms) → `AVANCE` (150 ms) → `CIEGO` (250 ms) → `BUSQUEDA` (hasta que el sensor central ve línea, máx. 2 s).
+
+La calibración gira el carrito sobre sí mismo (izquierda, derecha, izquierda) para que los dos sensores exteriores crucen la línea. Al cerrar cada ciclo comprueba si los dos sensores tienen suficiente contraste. Si es así, el umbral de cada uno pasa a ser el punto medio entre su mínimo y su máximo. Si no lo consigue en 6 ciclos, falla. Los detalles y las constantes `CALIB_*` están en [`FUNCIONAMIENTO.md`, sección 5.5](RaspberryPi5/FUNCIONAMIENTO.md#55-calibración-de-los-sensores-exteriores).
 
 ---
 
@@ -372,11 +375,18 @@ Haz todo con el carrito **DETENIDO** (NeoPixel rojo) salvo donde se indique.
 2. En **Sensores en Vivo**, cada recuadro digital (L. IZQ, C. IZQ, CENTRO, C. DER, L. DER) se ilumina y marca `1` cuando su sensor ve la línea.
 3. Comprueba que se encienden **en orden de izquierda a derecha** según mueves el carrito. Si un sensor no se enciende nunca o siempre está encendido, ajusta la sensibilidad de su módulo (normalmente con su potenciómetro) o revisa su cable.
 
-**9.2 Sensores de memoria (analógicos) y umbral**
+**9.2 Calibración de los sensores de memoria (analógicos)**
 
-1. Coloca el sensor **MEM. IZQ** sobre una marca de bifurcación y apunta el valor; luego sobre el suelo y apunta el otro. Repite con **MEM. DER**.
-2. Escribe en **Umbral Negro** un número intermedio entre ambos valores. El recuadro se ilumina cuando la lectura **baja** del umbral, que es cuando el carrito memoriza el giro.
-3. Pulsa **Guardar Ajustes en la Raspberry Pi**.
+Los sensores exteriores se calibran solos, y hay que hacerlo **antes de cada intento**: INICIAR no funciona sin una calibración correcta y cada calibración sirve para un solo INICIAR.
+
+1. Coloca el carrito **sobre la línea, centrado**, con espacio libre para girar sobre sí mismo.
+2. Pulsa **CALIBRAR SENSORES EXTERIORES**. El NeoPixel se pone **azul** y el estado dice **CALIBRANDO SENSORES**: el carrito gira a izquierda y derecha unas pocas veces (unos 2–3 s) y vuelve a donde empezó.
+3. Al terminar, el recuadro de calibración muestra el mínimo, el máximo y el umbral de cada sensor:
+   - **OK (lista para INICIAR)**: correcto.
+   - **FALLÓ: poco contraste (izq X, der Y…)**: algún sensor no vio bien la línea. Comprueba que el carrito estaba centrado sobre la línea y repite. Si falla siempre en el mismo sensor, el giro es demasiado corto: sube `CALIB_TRAMO` en `cerebro.py` (ver [`FUNCIONAMIENTO.md`, sección 5.5](RaspberryPi5/FUNCIONAMIENTO.md#55-calibración-de-los-sensores-exteriores)) y reinicia el servicio con `sudo systemctl restart seguidor`.
+4. Comprueba que los recuadros **MEM. IZQ** y **MEM. DER** se iluminan al pasar sobre una marca de bifurcación.
+
+El campo **Umbral manual** solo se usa mientras no hay ninguna calibración (por ejemplo, justo después de encender).
 
 **9.3 Sensor de color** (opcional)
 
@@ -385,15 +395,16 @@ Pon el sensor sobre distintos colores. Si muestra **SATURADO (BAJAR LED)**, baja
 **9.4 Comprobar el sentido de los motores** (con las ruedas en el aire)
 
 1. Pon valores suaves: **Velocidad Base** 80, **Kp** 10, **Ki** 0, **Kd** 0. Guarda.
-2. Pon una tira de la pista bajo el sensor **CENTRO** y pulsa **INICIAR**: las dos ruedas deben girar **hacia delante** a la misma velocidad.
+2. Calibra con el carrito **en la pista** (Parte 9.2): en el aire la calibración falla. Luego levántalo; la calibración sigue valiendo hasta que pulses INICIAR.
+3. Pon una tira de la pista bajo el sensor **CENTRO** y pulsa **INICIAR**: las dos ruedas deben girar **hacia delante** a la misma velocidad.
    - Si una rueda gira hacia atrás, intercambia los dos cables de ese motor en el driver.
-3. Mueve la línea bajo los sensores de la **izquierda**: la rueda **derecha** debe acelerar y la izquierda frenar (el carrito corrige hacia la línea). Con la línea a la derecha, al revés.
+4. Mueve la línea bajo los sensores de la **izquierda**: la rueda **derecha** debe acelerar y la izquierda frenar (el carrito corrige hacia la línea). Con la línea a la derecha, al revés.
    - Si ocurre lo contrario, los motores izquierdo y derecho están intercambiados en el driver.
-4. Pulsa **PARAR**.
+5. Pulsa **PARAR**.
 
 **9.5 Ajustar el PID en la pista**
 
-1. Pon el carrito en la pista con el sensor central sobre la línea, pulsa **INICIAR** y observa. Pulsa **PARAR** para cambiar valores y **Guardar** antes de volver a iniciar.
+1. Pon el carrito en la pista con el sensor central sobre la línea, pulsa **CALIBRAR**, espera al **OK**, pulsa **INICIAR** y observa. Pulsa **PARAR** para cambiar valores y **Guardar**, y vuelve a **CALIBRAR** antes de cada nuevo intento.
 2. Sube **Kp** poco a poco hasta que el carrito siga la línea, aunque oscile.
 3. Sube **Kd** para reducir la oscilación. Como referencia, los valores por defecto son Kp 20 y Kd 12.
 4. Si con la línea recta el carrito se va siempre hacia un lado, corrige con **Trim Balance** (positivo acelera la rueda izquierda). Usa **Ki** solo si el balance no basta.
@@ -411,11 +422,13 @@ Los valores guardados quedan en `~/seguidor/config.json` y se conservan entre re
 3. **Abrir el dashboard** en `http://seguidor.local/` y comprobar **Enlace ESP32: CONECTADO**.
 4. **Colocar el carrito** sobre la línea, con el sensor central encima.
 5. **Revisar** que **BIFURCACIONES** está como quieres para esta pista.
-6. **INICIAR**: el NeoPixel se pone **verde** y el estado pasa a **CORRIENDO** (o **GIRANDO EN BIFURCACIÓN** durante un giro).
-7. **PARAR**: el carrito se detiene al instante, incluso en mitad de un giro. NeoPixel **rojo**.
+6. **CALIBRAR**: el NeoPixel se pone **azul**, el carrito gira a ambos lados y vuelve. Espera a que la calibración diga **OK (lista para INICIAR)** (Parte 9.2).
+7. **INICIAR**: el NeoPixel se pone **verde** y el estado pasa a **CORRIENDO** (o **GIRANDO EN BIFURCACIÓN** durante un giro).
+8. **PARAR**: el carrito se detiene al instante, incluso en mitad de un giro. NeoPixel **rojo**.
+9. **Siguiente intento**: vuelve a colocar el carrito y repite desde el paso 6. Cada calibración vale para un solo INICIAR.
 
 Comportamientos de seguridad que conviene conocer:
-- Si se reinicia el ESP32 o se corta el enlace, el carrito **se detiene solo** y hay que volver a pulsar **INICIAR**. Si el ESP32 se reinició, el dashboard muestra un banner rojo con la causa.
+- Si se reinicia el ESP32 o se corta el enlace, el carrito **se detiene solo** (también si estaba calibrando) y hay que volver a pulsar **INICIAR**, calibrando antes si hace falta. Si el ESP32 se reinició, el dashboard muestra un banner rojo con la causa.
 - Si la Pi deja de mandar órdenes, el ESP32 para los motores en 200 ms y pone el NeoPixel en **naranja**.
 - Con el enlace caído, **INICIAR no hace nada**.
 - Si el carrito pierde la línea, sigue corrigiendo hacia el último lado donde la vio; si no la recupera, pulsa **PARAR**.
@@ -461,7 +474,9 @@ Copiar solo esos dos archivos conserva tu `config.json` (los ajustes) y el `segu
 | Enlace **SIN CONEXIÓN** y NeoPixel naranja | TX y RX sin cruzar, GND sin conectar, cable suelto o consola serie activa (Parte 3.4). Mira el log: `journalctl -u seguidor -f`. |
 | Las tramas erróneas suben sin parar | Ruido o mal contacto en el enlace: cables más cortos, lejos de los motores, GND común firme. |
 | El dashboard no carga | Mismo Wi-Fi que la Pi; `systemctl status seguidor` debe decir *active (running)*. |
-| **INICIAR** no hace nada | El enlace no está listo: revisa que diga CONECTADO. |
+| **INICIAR** no hace nada o pide calibrar | Falta una calibración correcta (cada una vale para un solo intento) o el enlace no está listo. Pulsa **CALIBRAR** y espera al **OK**; revisa que el enlace diga CONECTADO. |
+| La calibración dice **FALLÓ: poco contraste** | El carrito no estaba centrado sobre la línea, estaba en el aire, o el giro es demasiado corto para que el sensor cruce la línea: sube `CALIB_TRAMO` (Parte 9.2). |
+| Al calibrar, el carrito gira tanto que se sale de la línea | Baja `CALIB_TRAMO` o `CALIB_VELOCIDAD` en `cerebro.py` y reinicia el servicio. |
 | Una rueda gira hacia atrás | Intercambia los dos cables de ese motor en el driver (Parte 9.4). |
 | El carrito se aleja de la línea en vez de corregir | Motores izquierdo/derecho intercambiados, o sensores en orden incorrecto (Partes 9.1 y 9.4). |
 | Banner rojo con **BROWNOUT** | Caída de tensión en el ESP32 por los picos de los motores: revisa batería, regulador y masas. |
@@ -496,7 +511,7 @@ arduino-cli upload  --fqbn esp32:esp32:esp32s3 -p <COMx> ESP32_S3_Esclavo
 | `balance` | -100 a 100 | 0 | Trim izquierda/derecha |
 | `fPwm` | 100–40000 Hz | 500 | Frecuencia PWM de los motores |
 | `giros` | sí / no | no | Activa las bifurcaciones |
-| `umbral` | 0–4095 | 2000 | Umbral de los sensores exteriores analógicos |
+| `umbral` | 0–4095 | 2000 | Umbral manual de los sensores exteriores, usado solo mientras no hay calibración |
 | `bNeo` | 0–255 | 255 | Brillo del NeoPixel |
 | `bTCS` | 0–255 | 180 | Brillo del LED del TCS34725 |
 
@@ -506,7 +521,7 @@ arduino-cli upload  --fqbn esp32:esp32:esp32s3 -p <COMx> ESP32_S3_Esclavo
 |---|---|---|
 | `/` | GET | Dashboard |
 | `/estado` | GET | JSON con sensores, color, estado, parámetros y diagnóstico |
-| `/actualizar?param=valor&...` | POST | Cambia parámetros (query string). `activo=1/0` arranca o detiene el robot y no se guarda |
+| `/actualizar?param=valor&...` | POST | Cambia parámetros (query string). `activo=1/0` arranca o detiene el robot (arrancar exige una calibración correcta sin usar) y `calibrar=1` inicia la calibración; ninguno de los dos se guarda |
 
 ### Protocolo serie
 
@@ -534,6 +549,7 @@ Las tramas con checksum incorrecto se descartan y se cuentan. Las líneas que em
 | Color | Significado |
 |---|---|
 | 🟠 Naranja | ESP32 arrancando, esperando a la Pi o sin órdenes (failsafe) |
+| 🔵 Azul | Calibrando los sensores exteriores |
 | 🔴 Rojo | Pi conectada, robot detenido |
 | 🟢 Verde | Robot en marcha |
 
