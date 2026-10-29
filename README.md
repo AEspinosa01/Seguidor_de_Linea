@@ -11,6 +11,7 @@ Las dos placas se comunican por **UART a 460800 baudios** con un protocolo de te
 > La documentación técnica completa de esta versión está en [`RaspberryPi5/FUNCIONAMIENTO.md`](RaspberryPi5/FUNCIONAMIENTO.md).
 
 **¿Primera vez?** Ve directo a la [Guía paso a paso](#guía-paso-a-paso-del-repositorio-al-carrito-en-marcha).
+**Trabajo pendiente:** [`PENDIENTES.md`](PENDIENTES.md) (lecturas de color falsas y patinaje en el giro de calibración).
 
 ---
 
@@ -33,6 +34,7 @@ Las dos placas se comunican por **UART a 460800 baudios** con un protocolo de te
 ## Estructura del repositorio
 
 ```
+├── PENDIENTES.md                 Trabajo pendiente y estado actual
 ├── ESP32_S3/                     Versión autónoma original (respaldo)
 │   ├── ESP32_S3.ino
 │   └── FUNCIONAMIENTO.md
@@ -42,7 +44,8 @@ Las dos placas se comunican por **UART a 460800 baudios** con un protocolo de te
     ├── cerebro.py                Control PID, giros, color, enlace serie y servidor web
     ├── dashboard.html            Panel web
     ├── seguidor.service          Servicio systemd para el arranque automático
-    └── FUNCIONAMIENTO.md         Documentación técnica detallada
+    ├── FUNCIONAMIENTO.md         Documentación técnica detallada
+    └── pruebas/                  Pruebas de simulación sin hardware (ejecutar_pruebas.py)
 ```
 
 ---
@@ -521,6 +524,16 @@ Copiar solo esos dos archivos conserva tu `config.json` (los ajustes) y el `segu
 ---
 
 ## Referencia
+
+### Pruebas sin hardware
+
+`RaspberryPi5/pruebas/` contiene pruebas que simulan las tramas del ESP32 y comprueban la lógica de `cerebro.py`: calibración, perfiles, polaridad, acciones por color, referencias, margen e interruptor de colores. No necesitan el carrito ni `pyserial`; desde el PC:
+
+```
+python RaspberryPi5/pruebas/ejecutar_pruebas.py
+```
+
+La lista y los análisis de ruido están en [`PENDIENTES.md`](PENDIENTES.md#cómo-comprobar-cambios-sin-el-carrito).
 
 ### Opciones de `cerebro.py`
 

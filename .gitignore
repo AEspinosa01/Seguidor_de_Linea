@@ -1,0 +1,6 @@
+# Caché de Python
+__pycache__/
+
+# Parámetros guardados por cerebro.py si se ejecuta dentro del repositorio
+RaspberryPi5/config.json
+RaspberryPi5/config.json.tmp

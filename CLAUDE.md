@@ -57,6 +57,8 @@ The whole program lives in one file and has three parts:
 - **Threading in `cerebro.py`:** one serial thread (`bucleEnlace`) plus `ThreadingHTTPServer`. Every state access happens under `Cerebro.lock`. Only the serial thread writes to the port. HTTP handlers queue frames with `encolar()`.
 - **Adding a tunable parameter** means touching the `Cerebro` attribute, `PARAMETROS_POR_DEFECTO`, `cargarParametros`, `guardarParametros`, `estado()`, `actualizar()`, the HTML input plus `guardarParametros()` in the JS, and, if the ESP32 has to apply it, a new frame type on both sides.
 - **Build/verify:** the slave compiles with the same `arduino-cli` command (FQBN `esp32:esp32:esp32s3`, sketch `ESP32_S3_Esclavo`). A copy of `arduino-cli` ships with the Arduino IDE at `C:\Program Files\Arduino IDE\resources\app\lib\backend\resources\arduino-cli.exe`. The Pi side needs Python 3 and `pyserial` (`sudo apt install python3-serial`).
+- **Simulation tests:** `python RaspberryPi5/pruebas/ejecutar_pruebas.py` runs the `prueba_*.py` files, which feed fake ESP32 frames to `Cerebro`. They stub `serial`, use temp config files and need no hardware. Run them after changing `cerebro.py`, and update the matching test when a behavior change is intended. `pruebas/analisis/` holds manual noise analyses of the color classifier.
+- **Open work is tracked in `PENDIENTES.md`.** Currently: false color readings, mostly VERDE and AZUL; the calibration spin slipping at PWM 180 and falling short. The outer-sensor polarity is confirmed correct (`ext > umbral`) and must not be changed. Check that file before starting new work, and update it when an item is resolved.
 
 ## Notes
 
