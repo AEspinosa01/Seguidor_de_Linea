@@ -406,6 +406,12 @@ El campo **Umbral manual** solo se usa mientras no hay ninguna calibración (por
    - el color correcto sobre cada marca.
 
    Si algo se confunde, vuelve a guardar esa referencia con el sensor bien centrado sobre la superficie.
+5. **Ajustar el margen.** La línea **Color más parecido** muestra, en cada lectura, el color de acción más cercano, su **desvío** y si queda **DENTRO** o **FUERA** del margen. Solo los colores DENTRO del margen cuentan, y además tienen que repetirse en varias lecturas seguidas.
+   - Pon el sensor sobre cada marca y mira su desvío (normalmente pocos %).
+   - Pásalo por el fondo, la línea y los bordes, y mira qué desvío alcanzan.
+   - En el panel de ajustes, deja el **Margen de color** entre ambos valores: por encima del desvío de las marcas y por debajo del de las lecturas falsas.
+   - Si aún hay falsas, sube **Lecturas seguidas para confirmar** (2 por defecto, unos 200 ms sobre la marca).
+   - Guarda.
 
 Las referencias se guardan en `config.json` y se conservan al reiniciar. Vuelve a guardarlas si cambias de pista, de iluminación o de altura del sensor. **BORRAR REFERENCIAS** vuelve a la clasificación automática, que con el LED a 255 confunde el fondo blanco con ROJO. Por eso, **sin las cinco referencias los colores no disparan acciones**: el panel de acciones lo avisa.
 
@@ -503,7 +509,8 @@ Copiar solo esos dos archivos conserva tu `config.json` (los ajustes) y el `segu
 | Al pulsar ARRANCAR dice que no arrancó | El enlace no está CONECTADO o la calibración se perdió (se canceló o se usó). Calibra de nuevo. |
 | El carrito se para o retrocede sin marca de color | El sensor clasifica el fondo o la línea como ROJO, VERDE o AZUL. Comprueba que **Clasificación** diga **POR REFERENCIAS** y, si no, guarda las cinco referencias (Parte 9.3). Si ya las tiene, vuelve a guardar la de la superficie que se confunde. |
 | Las referencias de color desaparecieron, o los colores no hacen nada | Se cambió el **Brillo TCS LED**: al cambiarlo, las referencias se borran solas y, sin ellas, los colores no disparan acciones. Vuelve a guardarlas con el brillo nuevo. |
-| El carrito no reacciona a una marca de color | Mira en el dashboard que la marca se reconozca con su color. A velocidad alta, una marca estrecha puede pasar entre dos lecturas (se lee cada 100 ms): haz la marca más larga o prueba con el perfil normal. |
+| El carrito no reacciona a una marca de color | Mira en el dashboard el desvío de la marca: si sale **FUERA**, sube el **Margen de color** o vuelve a guardar su referencia. A velocidad alta la marca tiene que verse en varias lecturas seguidas (cada 100 ms): baja **Lecturas seguidas para confirmar**, haz la marca más larga o prueba con el perfil normal. |
+| Sigue habiendo colores falsos (sobre todo VERDE o AZUL) | Mira qué desvío marca la lectura falsa y baja el **Margen de color** por debajo de ese valor (sin dejar fuera las marcas reales), o sube **Lecturas seguidas para confirmar**. |
 | La calibración dice **FALLÓ: poco contraste** | El carrito no estaba centrado sobre la línea, estaba en el aire, o el giro es demasiado corto para que el sensor cruce la línea: sube `CALIB_TRAMO` (Parte 9.2). |
 | Al calibrar, el carrito gira tanto que se sale de la línea | Baja `CALIB_TRAMO` o `CALIB_VELOCIDAD` en `cerebro.py` y reinicia el servicio. |
 | Una rueda gira hacia atrás | Intercambia los dos cables de ese motor en el driver (Parte 9.4). |
@@ -546,6 +553,8 @@ arduino-cli upload  --fqbn esp32:esp32:esp32s3 -p <COMx> ESP32_S3_Esclavo
 | `umbral` | 0–4095 | 2000 | Umbral manual de los sensores exteriores, usado solo mientras no hay calibración |
 | `bNeo` | 0–255 | 255 | Brillo del NeoPixel |
 | `bTCS` | 0–255 | 255 | Brillo del LED del TCS34725. Cambiarlo borra las referencias de color |
+| `margenColor` | 1–100 | 20 | Desvío máximo (± %) de cada canal respecto a la referencia para aceptar un color |
+| `confirmColor` | 1–5 | 2 | Lecturas seguidas del mismo color para disparar su acción |
 | `guardarColor` | `FONDO`, `LINEA`, `ROJO`, `VERDE`, `AZUL` | — | Guarda la lectura actual como referencia de esa superficie (solo detenido) |
 | `borrarColores` | 1 | — | Borra las referencias de color (solo detenido) |
 

@@ -77,6 +77,11 @@ MUESTRAS_REFERENCIA = 5     # Lecturas (100 ms cada una) que se promedian al gua
 # Sube cuando cambia algo del sensor que invalida las referencias guardadas en config.json
 # (1 = ganancia 4x, 2 = ganancia 16x). Las de otra versión se descartan al arrancar.
 VERSION_REFERENCIAS = 2
+# Un color de acción solo se acepta si cada canal (R, G, B y CLEAR) queda dentro de
+# ±margenColor % de su referencia. Los canales de menos de este número de cuentas
+# se comparan como si valieran esto, para que el ruido de pocas cuentas no cuente como desvío.
+CUENTAS_MIN_DESVIO = 20
+FUERA_DE_MARGEN = "OTRO (FUERA DE MARGEN)"
 
 # Valores por defecto (primer arranque o config.json borrado); los mismos que tenía la NVS
 PARAMETROS_POR_DEFECTO = {
@@ -95,6 +100,8 @@ PARAMETROS_POR_DEFECTO = {
     "bNeo": 255,
     "bTCS": 255,
     "coloresRef": {},  # Se guardan desde el dashboard; sin ellas los colores no disparan acciones
+    "margenColor": 20,   # % de desvío máximo de cada canal respecto a la referencia del color
+    "confirmColor": 2,   # Lecturas seguidas (100 ms cada una) del mismo color para disparar su acción
 }
 
 
@@ -219,6 +226,12 @@ class Cerebro:
         self.colorDetectado = "NINGUNO"
         self.coloresRef = {}  # Clave de COLORES_REFERENCIA -> [r, g, b, c] guardados desde el dashboard
         self.ultimasLecturasRGB = deque(maxlen=MUESTRAS_REFERENCIA)
+        self.margenColor = 20
+        self.confirmColor = 2
+        self.colorMasParecido = None  # Diagnóstico: color de acción más cercano a la última lectura
+        self.desvioColor = None       # y su desvío máximo en % (el canal que más se aleja)
+        self.colorCandidato = None    # Confirmación: color de la última lectura y cuántas seguidas lleva
+        self.lecturasCandidato = 0
 
         # --- MANIOBRA DE GIRO (máquina de estados no bloqueante) ---
         self.faseGiro = None  # None, "PARADA", "AVANCE", "CIEGO" o "BUSQUEDA"
@@ -274,6 +287,8 @@ class Cerebro:
         self.umbralGiro = leer("umbral", int)
         self.brilloNeoPixel = leer("bNeo", int)
         self.brilloLED_TCS = leer("bTCS", int)
+        self.margenColor = leer("margenColor", int)
+        self.confirmColor = leer("confirmColor", int)
 
         # Referencias de color: solo se aceptan claves conocidas con cuatro valores enteros,
         # y solo si se tomaron con la configuración actual del sensor
@@ -308,6 +323,8 @@ class Cerebro:
             "bTCS": self.brilloLED_TCS,
             "coloresRef": self.coloresRef,
             "versionReferencias": VERSION_REFERENCIAS,
+            "margenColor": self.margenColor,
+            "confirmColor": self.confirmColor,
         }
         # Escritura atómica: un corte de corriente no deja el archivo a medias
         temporal = self.archivoConfig + ".tmp"
@@ -661,13 +678,30 @@ class Cerebro:
                          + (medido[3] - ref[3]) ** 2)
             if mejorDistancia is None or distancia < mejorDistancia:
                 mejorClave, mejorDistancia = clave, distancia
+
+        # Diagnóstico para el dashboard: desvío respecto al color de acción más parecido
+        desvios = {clave: self.desvioReferencia(clave, (r, g, b, c)) for clave in COLORES_ACCION}
+        self.colorMasParecido = min(desvios, key=desvios.get)
+        self.desvioColor = round(desvios[self.colorMasParecido])
+
+        # Un color de acción solo se acepta si la lectura cae dentro del margen de SU referencia
+        if mejorClave in COLORES_ACCION and desvios[mejorClave] > self.margenColor:
+            return FUERA_DE_MARGEN
         return COLORES_REFERENCIA[mejorClave]
+
+    def desvioReferencia(self, clave, lectura):
+        """Desvío máximo en % entre la lectura y la referencia, canal a canal (R, G, B y CLEAR)."""
+        referencia = self.coloresRef[clave]
+        return max(abs(medido - ref) * 100.0 / max(ref, CUENTAS_MIN_DESVIO)
+                   for medido, ref in zip(lectura, referencia))
 
     def reiniciarAccionesColor(self):
         self.accionColor = None
         self.perfilCambiadoPorColor = False
         self.colorBloqueado = None
         self.colorIgnorarUnaVez = None
+        self.colorCandidato = None
+        self.lecturasCandidato = 0
 
     def procesarColorAccion(self, ahora):
         # Sin las cinco referencias la clasificación automática confunde el fondo
@@ -675,6 +709,12 @@ class Cerebro:
         if not self.robotActivo or not self.clasificacionPorReferencias():
             return
         color = self.colorDetectado
+
+        # Confirmación: cuántas lecturas seguidas lleva el mismo resultado
+        if color == self.colorCandidato:
+            self.lecturasCandidato += 1
+        else:
+            self.colorCandidato, self.lecturasCandidato = color, 1
 
         # Un color que ya disparó su acción no vuelve a hacerlo hasta pasar
         # COLOR_REARME s sin verlo: así cada marca dispara una sola vez
@@ -687,6 +727,8 @@ class Cerebro:
 
         if color not in COLORES_ACCION:
             return
+        if self.lecturasCandidato < self.confirmColor:
+            return  # Aún sin confirmar: un pico de ruido aislado no dispara nada
         if self.faseGiro is not None or self.accionColor is not None:
             return  # Ocupado: si al terminar sigue sobre el color, se dispara entonces
 
@@ -764,6 +806,10 @@ class Cerebro:
                 "bTCS": self.brilloLED_TCS,
                 "coloresRef": dict(self.coloresRef),
                 "clasificacionPorReferencias": self.clasificacionPorReferencias(),
+                "margenColor": self.margenColor,
+                "confirmColor": self.confirmColor,
+                "colorMasParecido": self.colorMasParecido,
+                "desvioColor": self.desvioColor,
                 "causaRst": self.causaReinicioStr or "SIN DATOS DEL ESP32",
                 "uptime": self.uptimeESP,
                 "enlace": self.enlaceListo(),
@@ -856,6 +902,13 @@ class Cerebro:
                     print("-> Brillo del LED del TCS cambiado: referencias de color borradas.")
                 self.brilloLED_TCS = nuevoBrillo
                 self.encolar(f"L,{self.brilloLED_TCS}")
+                huboCambioParametros = True
+
+            if "margenColor" in args:
+                self.margenColor = constrain(aEntero(args["margenColor"]), 1, 100)
+                huboCambioParametros = True
+            if "confirmColor" in args:
+                self.confirmColor = constrain(aEntero(args["confirmColor"]), 1, 5)
                 huboCambioParametros = True
 
             # Referencias de color: solo con el robot detenido

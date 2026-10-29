@@ -311,6 +311,7 @@ Con el carrito en marcha, cuando el sensor de color (sección 6) detecta **ROJO*
 **Cuándo se dispara una acción** (`procesarColorAccion()`, con cada trama `C`, es decir, cada 100 ms):
 
 - Solo con la clasificación por referencias activa (las cinco guardadas, sección 6.1).
+- Solo si la lectura está dentro del margen de su color y se repite en `confirmColor` lecturas seguidas (sección 6.1).
 - Solo con el robot en marcha, y no durante un giro de bifurcación ni durante otra acción. Si al terminar el giro o la acción el carrito sigue sobre el color, se dispara entonces.
 - Cada marca dispara **una sola vez**: después de disparar, ese color queda bloqueado hasta que pasan `COLOR_REARME` (0,5 s) sin verlo. Así el carrito no repite la acción mientras está parado encima de la marca o si la lectura parpadea al cruzarla.
 - Tras **RETROCEDER**, el carrito vuelve hacia delante y pasa otra vez por la marca que provocó el retroceso. Esa pasada se ignora (`colorIgnorarUnaVez`) para no entrar en un bucle de retrocesos. La siguiente marca de ese color sí dispara.
@@ -368,6 +369,27 @@ Con pocas cuentas, como sobre la línea negra, el tono es casi puro ruido. Por e
 
 Una lectura con CLEAR > 9800 sigue saliendo `SATURADO (BAJAR LED)`.
 
+**Margen de error de los colores de acción.** El vecino más cercano siempre elige una de las cinco referencias, aunque la lectura se parezca poco a todas (bordes, transiciones, sombras). Por eso, si la más cercana es ROJO, VERDE o AZUL, además se comprueba que la lectura esté **dentro del margen de esa referencia**:
+
+```
+desvío de cada canal = |lectura − referencia| / max(referencia, CUENTAS_MIN_DESVIO) · 100
+se acepta si el desvío de R, G, B y CLEAR es ≤ margenColor (por defecto 20 %)
+```
+
+- Si algún canal se sale, el resultado es `OTRO (FUERA DE MARGEN)` y no dispara nada.
+- `CUENTAS_MIN_DESVIO` (20) evita que en un canal de muy pocas cuentas unas pocas de ruido parezcan un desvío enorme.
+- El fondo y la línea no se comprueban, porque no disparan acciones.
+
+En una simulación con mezclas al azar de las cinco superficies, el margen del 20 % redujo de 5771 a 966 (de 20 000) las lecturas tomadas como color. Las que quedan son casi puro color.
+
+La tarjeta del sensor de color muestra, en cada lectura, el **color más parecido** y su **desvío** frente al margen (`DENTRO` / `FUERA`), para ajustar el margen con datos reales.
+
+**Confirmación.** Además, un color tiene que salir en `confirmColor` lecturas **seguidas** (por defecto 2, es decir, unos 200 ms sobre la marca) para disparar su acción (sección 5.6). Un pico aislado no basta. Con 1 se vuelve al comportamiento anterior.
+
+**Ajuste desde el dashboard** (*Margen de color* y *Lecturas seguidas para confirmar*, guardados en `config.json`):
+- Si hay **lecturas falsas**, baja el margen o sube las lecturas.
+- Si una **marca real no se detecta**, mira su desvío sobre la marca y sube el margen justo por encima. Si el carrito pasa demasiado rápido para ver la marca varias veces seguidas, baja las lecturas.
+
 **Ganancia del sensor: 16x.** El ESP32 configura el TCS34725 con integración de 24 ms (máximo 10240 cuentas) y ganancia **16x**.
 
 Con la ganancia anterior, 4x, y el LED a 255, las lecturas eran muy bajas:
@@ -417,6 +439,8 @@ Parámetros de `/actualizar` (los mismos que antes):
 | Parámetro | Efecto | ¿Se guarda? |
 |---|---|---|
 | `activo` (0/1) | Arranca o detiene el robot y cambia el LED. Para arrancar (`1`) hacen falta el enlace, una calibración correcta pendiente de usar y los tres parámetros `accionRojo`, `accionVerde` y `accionAzul`. `0` también cancela una calibración o una acción de color en curso | No |
+| `margenColor` | Desvío máximo (± %) de cada canal respecto a la referencia para aceptar un color de acción (1–100) | Sí |
+| `confirmColor` | Lecturas seguidas del mismo color para disparar su acción (1–5) | Sí |
 | `guardarColor` | Guarda la lectura actual (promedio de 0,5 s) como referencia: `FONDO`, `LINEA`, `ROJO`, `VERDE` o `AZUL`. Solo con el robot detenido | Sí |
 | `borrarColores` (1) | Borra las referencias de color. Solo con el robot detenido | Sí |
 | `accionRojo`, `accionVerde`, `accionAzul` | Acción de cada color para la carrera que arranca: `PERFIL`, `DETENER` o `RETROCEDER`. Solo se leen junto con `activo=1` | No |
@@ -434,7 +458,7 @@ Parámetros de `/actualizar` (los mismos que antes):
 
 Los valores fuera de rango se recortan igual que antes: `umbral` 0–4095, `vBase`, `vMax`, `vBaseRapida` y `vMaxRapida` 0–255, `balance` -100 a 100, `fPwm` 100–40000 Hz y los brillos 0–255. Kp, Ki y Kd no tienen límite. Un texto no numérico cuenta como 0, como hacía `toInt()` / `toFloat()`.
 
-`/estado` devuelve los mismos campos que antes más `enlace`, `girando`, `tcs`, `tramasMalasPi`, `tramasMalasESP` y `uptimePi`, y los de la calibración: `calibrando`, `calibrado` (hay una calibración correcta sin usar), `resultadoCalib`, `calib` (`minIzq`, `maxIzq`, `minDer`, `maxDer`), `umbralIzq` y `umbralDer` (umbrales en uso); y los de las acciones por color: `acciones` (acción de cada color en la carrera), `accionEnCurso` (`DETENER`, `RETROCEDER` o `null`), `ultimaAccion` y `perfilActivoRapido` (perfil en uso, incluido el cambio por color); y `coloresRef` (referencias guardadas) y `clasificacionPorReferencias`. `uptime` y `causaRst` son los del ESP32.
+`/estado` devuelve los mismos campos que antes más `enlace`, `girando`, `tcs`, `tramasMalasPi`, `tramasMalasESP` y `uptimePi`, y los de la calibración: `calibrando`, `calibrado` (hay una calibración correcta sin usar), `resultadoCalib`, `calib` (`minIzq`, `maxIzq`, `minDer`, `maxDer`), `umbralIzq` y `umbralDer` (umbrales en uso); y los de las acciones por color: `acciones` (acción de cada color en la carrera), `accionEnCurso` (`DETENER`, `RETROCEDER` o `null`), `ultimaAccion` y `perfilActivoRapido` (perfil en uso, incluido el cambio por color); y `coloresRef` (referencias guardadas), `clasificacionPorReferencias`, `margenColor`, `confirmColor`, `colorMasParecido` y `desvioColor` (desvío en % de la última lectura respecto a ese color). `uptime` y `causaRst` son los del ESP32.
 
 ---
 
@@ -461,6 +485,8 @@ Valores por defecto (primer arranque o archivo borrado), los mismos que tenía l
 | `bNeo` | 255 |
 | `bTCS` | 255 (antes 180) |
 | `coloresRef` | `{}` (sin referencias: los colores no disparan acciones hasta guardarlas, sección 6.1) |
+| `margenColor` | 20 (%) |
+| `confirmColor` | 2 (lecturas) |
 
 Los parámetros que había guardados en la NVS del ESP32 **no se migran solos**. Si tenías un ajuste fino, cópialo desde el dashboard antiguo antes de reprogramar el ESP32, o escríbelo en el dashboard nuevo.
 

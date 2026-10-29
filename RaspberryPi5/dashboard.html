@@ -107,6 +107,7 @@
     <!-- Referencias: con las cinco guardadas, cada lectura se clasifica como la más parecida -->
     <div class="calib-info" style="text-align:left;">
       Clasificación: <strong id="infoClasif">AUTOMÁTICA</strong><br>
+      Color más parecido: <strong id="infoDesvio">-</strong><br>
       <span id="infoRefs" style="font-size:11px;"></span>
     </div>
     <p style="font-size:12px; color:#aaa; margin:8px 0 4px 0;">Con el carrito detenido, pon el sensor sobre cada superficie y guarda su lectura:</p>
@@ -159,6 +160,8 @@
     <hr>
     <div class="input-group"><label>Brillo NeoPixel (0-255):</label><input type="number" id="bNeo" min="0" max="255"></div>
     <div class="input-group"><label>Brillo TCS LED (0-255):</label><input type="number" id="bTCS" min="0" max="255"></div>
+    <div class="input-group"><label>Margen de color (± % por canal):</label><input type="number" id="margenColor" min="1" max="100"></div>
+    <div class="input-group"><label>Lecturas seguidas para confirmar (1-5):</label><input type="number" id="confirmColor" min="1" max="5"></div>
     <button class="btn btn-save" onclick="guardarParametros()">Guardar Ajustes en la Raspberry Pi</button>
   </div>
 
@@ -216,6 +219,15 @@
             : `AUTOMÁTICA (faltan: ${faltan.join(', ')})`;
           document.getElementById('infoRefs').innerText = REFERENCIAS.filter(k => refs[k])
             .map(k => `${k}: ${refs[k].join(' / ')}`).join(' · ');
+          let infoDesvio = document.getElementById('infoDesvio');
+          if (data.clasificacionPorReferencias && data.colorMasParecido) {
+            let dentro = data.desvioColor <= data.margenColor;
+            infoDesvio.innerText = `${data.colorMasParecido} · desvío ${data.desvioColor} % (margen ${data.margenColor} %) → ${dentro ? 'DENTRO' : 'FUERA'}`;
+            infoDesvio.className = dentro ? 'calib-ok' : '';
+          } else {
+            infoDesvio.innerText = '-';
+            infoDesvio.className = '';
+          }
           document.getElementById('avisoRefs').style.display = data.clasificacionPorReferencias ? 'none' : 'block';
 
           // Normalización RGB dinámica para el fondo CSS
@@ -351,6 +363,8 @@
             document.getElementById('umbral').value = data.umbral;
             document.getElementById('bNeo').value = data.bNeo;
             document.getElementById('bTCS').value = data.bTCS;
+            document.getElementById('margenColor').value = data.margenColor;
+            document.getElementById('confirmColor').value = data.confirmColor;
             cargadoInicial = true;
           }
         })
@@ -440,8 +454,10 @@
       let umbral = document.getElementById('umbral').value;
       let bNeo = document.getElementById('bNeo').value;
       let bTCS = document.getElementById('bTCS').value;
+      let margenColor = document.getElementById('margenColor').value;
+      let confirmColor = document.getElementById('confirmColor').value;
 
-      fetch(`/actualizar?kp=${kp}&ki=${ki}&kd=${kd}&vBase=${vBase}&vMax=${vMax}&vBaseRapida=${vBaseRapida}&vMaxRapida=${vMaxRapida}&balance=${balance}&fPwm=${fPwm}&umbral=${umbral}&bNeo=${bNeo}&bTCS=${bTCS}`, { method: 'POST' })
+      fetch(`/actualizar?kp=${kp}&ki=${ki}&kd=${kd}&vBase=${vBase}&vMax=${vMax}&vBaseRapida=${vBaseRapida}&vMaxRapida=${vMaxRapida}&balance=${balance}&fPwm=${fPwm}&umbral=${umbral}&bNeo=${bNeo}&bTCS=${bTCS}&margenColor=${margenColor}&confirmColor=${confirmColor}`, { method: 'POST' })
         .then(() => alert('Parámetros guardados permanentemente en la Raspberry Pi (config.json)'));
     }
 
