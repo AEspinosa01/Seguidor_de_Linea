@@ -18,6 +18,7 @@ Las dos placas se comunican por **UART a 460800 baudios** con un protocolo de te
 
 - **PID a 100 Hz**: el ESP32 envía los 7 sensores IR cada 10 ms y la Pi responde con las velocidades de los motores.
 - **Bifurcaciones con memoria**: los sensores exteriores analógicos recuerdan hacia qué lado girar en la próxima intersección.
+- **Dos perfiles de velocidad** (normal y rápido), cada uno con su velocidad base y su velocidad máxima, seleccionables desde el dashboard.
 - **Calibración antes de cada intento**: el carrito gira sobre sí mismo, mide el mínimo y el máximo de cada sensor exterior y fija un umbral propio para cada uno.
 - **Giro no bloqueante**: la maniobra en la intersección es una máquina de estados; el dashboard y el botón PARAR funcionan durante el giro.
 - **Sensor de color TCS34725**: clasificación en rojo, verde, azul, negro, blanco o saturado (solo informativa, no afecta al movimiento).
@@ -97,9 +98,11 @@ velIzq = (velocidadBase + balance) + correccion
 velDer = (velocidadBase - balance) - correccion      → limitadas a ±velocidadMax
 ```
 
+`velocidadBase` y `velocidadMax` son las del perfil activo (normal o rápido). El PID, el balance y la maniobra de giro son comunes a los dos perfiles.
+
 La maniobra de giro pasa por `PARADA` (100 ms) → `AVANCE` (150 ms) → `CIEGO` (250 ms) → `BUSQUEDA` (hasta que el sensor central ve línea, máx. 2 s).
 
-La calibración gira el carrito sobre sí mismo (izquierda, derecha, izquierda) para que los dos sensores exteriores crucen la línea. Al cerrar cada ciclo comprueba si los dos sensores tienen suficiente contraste. Si es así, el umbral de cada uno pasa a ser el punto medio entre su mínimo y su máximo. Si no lo consigue en 6 ciclos, falla. Los detalles y las constantes `CALIB_*` están en [`FUNCIONAMIENTO.md`, sección 5.5](RaspberryPi5/FUNCIONAMIENTO.md#55-calibración-de-los-sensores-exteriores).
+La calibración gira el carrito sobre sí mismo a PWM 180 (el mínimo para vencer su inercia, sin importar el perfil) (izquierda, derecha, izquierda) para que los dos sensores exteriores crucen la línea. Al cerrar cada ciclo comprueba si los dos sensores tienen suficiente contraste. Si es así, el umbral de cada uno pasa a ser el punto medio entre su mínimo y su máximo. Si no lo consigue en 6 ciclos, falla. Los detalles y las constantes `CALIB_*` están en [`FUNCIONAMIENTO.md`, sección 5.5](RaspberryPi5/FUNCIONAMIENTO.md#55-calibración-de-los-sensores-exteriores).
 
 ---
 
@@ -394,7 +397,7 @@ Pon el sensor sobre distintos colores. Si muestra **SATURADO (BAJAR LED)**, baja
 
 **9.4 Comprobar el sentido de los motores** (con las ruedas en el aire)
 
-1. Pon valores suaves: **Velocidad Base** 80, **Kp** 10, **Ki** 0, **Kd** 0. Guarda.
+1. Con **PERFIL: NORMAL**, pon valores suaves: **Velocidad Base** 180 (el mínimo para que el carrito venza la inercia), **Velocidad Máx** 220, **Kp** 10, **Ki** 0, **Kd** 0. Guarda.
 2. Calibra con el carrito **en la pista** (Parte 9.2): en el aire la calibración falla. Luego levántalo; la calibración sigue valiendo hasta que pulses INICIAR.
 3. Pon una tira de la pista bajo el sensor **CENTRO** y pulsa **INICIAR**: las dos ruedas deben girar **hacia delante** a la misma velocidad.
    - Si una rueda gira hacia atrás, intercambia los dos cables de ese motor en el driver.
@@ -408,8 +411,9 @@ Pon el sensor sobre distintos colores. Si muestra **SATURADO (BAJAR LED)**, baja
 2. Sube **Kp** poco a poco hasta que el carrito siga la línea, aunque oscile.
 3. Sube **Kd** para reducir la oscilación. Como referencia, los valores por defecto son Kp 20 y Kd 12.
 4. Si con la línea recta el carrito se va siempre hacia un lado, corrige con **Trim Balance** (positivo acelera la rueda izquierda). Usa **Ki** solo si el balance no basta.
-5. Ve subiendo **Velocidad Base** y reajusta Kp/Kd. Deja **Velocidad Máx** unos 40–60 puntos por encima de la base para que el PID tenga margen.
-6. Si la pista tiene intersecciones, pulsa **BIFURCACIONES** hasta que diga **ACTIVADAS** (este botón se guarda al momento).
+5. Ve subiendo **Velocidad Base** del perfil normal y reajusta Kp/Kd. Deja **Velocidad Máx** unos 40–60 puntos por encima de la base para que el PID tenga margen. Por debajo de unos **180** el carrito no vence la inercia.
+6. Cuando el perfil normal vaya bien, pulsa **PERFIL** hasta que diga **RÁPIDO** y ajusta su **Velocidad Base** y **Velocidad Máx** (grupo *Perfil rápido*). Kp, Ki y Kd son comunes, así que el PID tiene que funcionar en los dos; si el rápido oscila demasiado, busca un Kp/Kd que sirva para ambos o baja su velocidad.
+7. Si la pista tiene intersecciones, pulsa **BIFURCACIONES** hasta que diga **ACTIVADAS** (este botón se guarda al momento).
 
 Los valores guardados quedan en `~/seguidor/config.json` y se conservan entre reinicios.
 
@@ -421,7 +425,7 @@ Los valores guardados quedan en `~/seguidor/config.json` y se conservan entre re
 2. **Esperar a la Pi**: en 30–60 s la Pi arranca, el servicio toma el control y el NeoPixel pasa a **rojo** (conectado, detenido).
 3. **Abrir el dashboard** en `http://seguidor.local/` y comprobar **Enlace ESP32: CONECTADO**.
 4. **Colocar el carrito** sobre la línea, con el sensor central encima.
-5. **Revisar** que **BIFURCACIONES** está como quieres para esta pista.
+5. **Revisar** que **BIFURCACIONES** está como quieres para esta pista y elegir el perfil con el botón **PERFIL** (NORMAL o RÁPIDO; el botón muestra la base y la máxima del perfil activo).
 6. **CALIBRAR**: el NeoPixel se pone **azul**, el carrito gira a ambos lados y vuelve. Espera a que la calibración diga **OK (lista para INICIAR)** (Parte 9.2).
 7. **INICIAR**: el NeoPixel se pone **verde** y el estado pasa a **CORRIENDO** (o **GIRANDO EN BIFURCACIÓN** durante un giro).
 8. **PARAR**: el carrito se detiene al instante, incluso en mitad de un giro. NeoPixel **rojo**.
@@ -506,8 +510,11 @@ arduino-cli upload  --fqbn esp32:esp32:esp32s3 -p <COMx> ESP32_S3_Esclavo
 | Parámetro | Rango | Por defecto | Descripción |
 |---|---|---|---|
 | `kp`, `ki`, `kd` | libre | 20 / 0 / 12 | Constantes del PID |
-| `vBase` | 0–255 | 110 | Velocidad base |
-| `vMax` | 0–255 | 160 | Velocidad máxima de cada motor |
+| `vBase` | 0–255 | 110 | Velocidad base del perfil normal |
+| `vMax` | 0–255 | 160 | Velocidad máxima de cada motor en el perfil normal |
+| `vBaseRapida` | 0–255 | 200 | Velocidad base del perfil rápido |
+| `vMaxRapida` | 0–255 | 255 | Velocidad máxima de cada motor en el perfil rápido |
+| `rapido` | sí / no | no | Perfil activo (no = normal, sí = rápido) |
 | `balance` | -100 a 100 | 0 | Trim izquierda/derecha |
 | `fPwm` | 100–40000 Hz | 500 | Frecuencia PWM de los motores |
 | `giros` | sí / no | no | Activa las bifurcaciones |

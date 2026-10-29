@@ -220,7 +220,22 @@ velDer = (velocidadBase - balance) - correccion
 
 `moverMotores()` limita cada motor a `±velocidadMax` y el resultado viaja al ESP32 en la trama `M`.
 
-Ejemplo con los valores por defecto (Kp = 20, Kd = 12, base = 110): con un error de +2 que viene de 0, la corrección es 20·2 + 12·2 = 64. El motor izquierdo va a 174 (limitado a 160) y el derecho a 46.
+`velocidadBase` y `velocidadMax` son las del **perfil de velocidad activo** (sección 5.2.1).
+
+Ejemplo con los valores por defecto del perfil normal (Kp = 20, Kd = 12, base = 110): con un error de +2 que viene de 0, la corrección es 20·2 + 12·2 = 64. El motor izquierdo va a 174 (limitado a 160) y el derecho a 46.
+
+#### 5.2.1 Perfiles de velocidad
+
+Hay dos perfiles, cada uno con su velocidad base y su velocidad máxima:
+
+| Perfil | Velocidad base | Velocidad máxima |
+|---|---|---|
+| Normal | `velocidadBase` (`vBase`) | `velocidadMax` (`vMax`) |
+| Rápido | `velocidadBaseRapida` (`vBaseRapida`) | `velocidadMaxRapida` (`vMaxRapida`) |
+
+El botón **PERFIL** del dashboard elige el activo (`perfilRapido`, clave `rapido`). La elección se guarda en `config.json` y se aplica al instante, incluso con el carrito en marcha. `velocidadesPerfil()` devuelve la pareja activa, y la usan el PID, `moverMotores()` y la maniobra de giro en las bifurcaciones. Kp, Ki, Kd y el balance son comunes a los dos perfiles.
+
+El giro de calibración (sección 5.5) **no** depende del perfil: usa siempre `CALIB_VELOCIDAD`.
 
 ### 5.3 Bifurcaciones con memoria
 
@@ -237,7 +252,7 @@ La secuencia y los tiempos son los mismos que en `ejecutarGiro()` original:
 | Fase | Duración | Motores |
 |---|---|---|
 | `PARADA` | 100 ms | 0, 0 |
-| `AVANCE` | 150 ms | base, base |
+| `AVANCE` | 150 ms | base, base (velocidad base del perfil activo) |
 | `CIEGO` | 250 ms | giro sobre sí mismo hacia la dirección guardada |
 | `BUSQUEDA` | hasta que el sensor central ve línea (máx. 2 s) | sigue girando |
 
@@ -264,7 +279,7 @@ Constantes, al principio de `cerebro.py`:
 
 | Constante | Valor | Significado |
 |---|---|---|
-| `CALIB_VELOCIDAD` | 90 | PWM de las ruedas al girar (limitado por `velocidadMax`) |
+| `CALIB_VELOCIDAD` | 180 | PWM de las ruedas al girar. Es el mínimo para vencer la inercia del carrito. No lo limita la `velocidadMax` del perfil, solo el ±255 del ESP32 |
 | `CALIB_TRAMO` | 0,30 s | Tiempo girando desde el centro hacia un lado |
 | `CALIB_CICLOS_MIN` | 2 | Ciclos mínimos antes de aceptar la muestra |
 | `CALIB_CICLOS_MAX` | 6 | Ciclos tras los que la calibración falla |
@@ -300,6 +315,7 @@ Se abre en `http://<IP-de-la-Pi>/`. Es el mismo panel que antes; consulta el est
 - **Enlace ESP32**: CONECTADO / SIN CONEXIÓN.
 - **Uptime de la Pi** y **contadores de tramas erróneas** (las que recibió la Pi / las que recibió el ESP32).
 - El estado muestra **GIRANDO EN BIFURCACIÓN** durante la maniobra.
+- Botón **PERFIL** (NORMAL / RÁPIDO) con la base y la máxima del perfil activo, y dos grupos de campos de velocidad, uno por perfil (sección 5.2.1).
 - Botón **CALIBRAR SENSORES EXTERIORES** y recuadro con el resultado de la calibración y el mínimo, máximo y umbral de cada sensor exterior (sección 5.5). El estado muestra **CALIBRANDO SENSORES** mientras dura.
 - Los recuadros MEM. IZQ y MEM. DER se iluminan según el umbral propio de cada sensor.
 - El banner rojo de reinicio se refiere al ESP32 (su uptime bajó).
@@ -321,13 +337,15 @@ Parámetros de `/actualizar` (los mismos que antes):
 | `giros` (0/1) | Activa o desactiva las bifurcaciones | Sí |
 | `umbral` | Umbral manual de los sensores analógicos, usado solo mientras no hay calibración | Sí |
 | `kp`, `ki`, `kd` | Constantes del PID | Sí |
-| `vBase`, `vMax` | Velocidad base y máxima (0–255) | Sí |
+| `vBase`, `vMax` | Velocidad base y máxima del perfil normal (0–255) | Sí |
+| `vBaseRapida`, `vMaxRapida` | Velocidad base y máxima del perfil rápido (0–255) | Sí |
+| `rapido` (0/1) | Perfil activo: 0 normal, 1 rápido | Sí |
 | `balance` | Trim izquierda/derecha | Sí |
 | `fPwm` | Frecuencia PWM de los motores (se envía al ESP32 al momento) | Sí |
 | `bNeo` | Brillo del NeoPixel (0–255) | Sí |
 | `bTCS` | Brillo del LED del TCS (0–255, se envía al ESP32 al momento) | Sí |
 
-Los valores fuera de rango se recortan igual que antes: `umbral` 0–4095, `vBase` y `vMax` 0–255, `balance` -100 a 100, `fPwm` 100–40000 Hz y los brillos 0–255. Kp, Ki y Kd no tienen límite. Un texto no numérico cuenta como 0, como hacía `toInt()` / `toFloat()`.
+Los valores fuera de rango se recortan igual que antes: `umbral` 0–4095, `vBase`, `vMax`, `vBaseRapida` y `vMaxRapida` 0–255, `balance` -100 a 100, `fPwm` 100–40000 Hz y los brillos 0–255. Kp, Ki y Kd no tienen límite. Un texto no numérico cuenta como 0, como hacía `toInt()` / `toFloat()`.
 
 `/estado` devuelve los mismos campos que antes más `enlace`, `girando`, `tcs`, `tramasMalasPi`, `tramasMalasESP` y `uptimePi`, y los de la calibración: `calibrando`, `calibrado` (hay una calibración correcta sin usar), `resultadoCalib`, `calib` (`minIzq`, `maxIzq`, `minDer`, `maxDer`), `umbralIzq` y `umbralDer` (umbrales en uso). `uptime` y `causaRst` son los del ESP32.
 
@@ -346,6 +364,9 @@ Valores por defecto (primer arranque o archivo borrado), los mismos que tenía l
 | `kd` | 12.0 |
 | `vBase` | 110 |
 | `vMax` | 160 |
+| `vBaseRapida` | 200 |
+| `vMaxRapida` | 255 |
+| `rapido` | false (perfil normal) |
 | `balance` | 0 |
 | `fPwm` | 500 Hz |
 | `giros` | false |
@@ -396,7 +417,8 @@ Los parámetros que había guardados en la NVS del ESP32 **no se migran solos**.
 3. Empieza con `Ki = 0` y `Kd = 0`. Sube **Kp** hasta que el robot siga la línea aunque oscile.
 4. Sube **Kd** para reducir la oscilación.
 5. Usa **Ki** solo si el robot queda siempre desplazado hacia un lado. Normalmente basta con el **balance**.
-6. Ve subiendo **vBase** y vuelve a ajustar el PID. Deja **vMax** con margen por encima de vBase para que el PID pueda corregir.
+6. Ve subiendo **vBase** y vuelve a ajustar el PID. Deja **vMax** con margen por encima de vBase para que el PID pueda corregir. Ten en cuenta que el carrito necesita unos **180 de PWM** para vencer la inercia.
+7. Ajusta el perfil normal primero. Después cambia a **PERFIL: RÁPIDO** y ajusta su base y su máxima. Kp, Ki y Kd son comunes, así que el PID debe funcionar en los dos perfiles.
 
 ---
 

@@ -21,6 +21,8 @@
     .btn-save { background: #29b6f6; color: black; width: 95%; margin-top: 10px; }
     .btn-toggle { background: #ff9800; color: white; width: 100%; margin-top: 5px; }
     .btn-calib { background: #2962ff; color: white; width: 93%; }
+    .btn-perfil { background: #546e7a; color: white; width: 93%; }
+    .perfil-titulo { margin: 10px 0 0 0; text-align: left; font-weight: bold; }
     .calib-info { font-size: 13px; color: #aaa; margin-top: 8px; background: #141414; padding: 8px; border-radius: 4px; border: 1px solid #2a2a2a; }
     .calib-ok { color: #00e676; }
     .calib-mal { color: #ff5252; }
@@ -61,6 +63,7 @@
     <div>
       <button class="btn btn-start" onclick="toggleRobot(true)">INICIAR</button>
       <button class="btn btn-stop" onclick="toggleRobot(false)">PARAR</button>
+      <button id="btnPerfil" class="btn btn-perfil" onclick="togglePerfil()">PERFIL: NORMAL</button>
       <button class="btn btn-calib" onclick="calibrar()">CALIBRAR SENSORES EXTERIORES</button>
     </div>
     <div class="calib-info">
@@ -107,8 +110,12 @@
     <div class="input-group"><label>Ki (Integral):</label><input type="number" id="ki" step="0.1"></div>
     <div class="input-group"><label>Kd (Derivativo):</label><input type="number" id="kd" step="0.1"></div>
     <hr>
+    <p class="perfil-titulo" style="color:#b0bec5;">Perfil normal</p>
     <div class="input-group"><label>Velocidad Base:</label><input type="number" id="vBase" min="0" max="255"></div>
     <div class="input-group"><label>Velocidad Máx:</label><input type="number" id="vMax" min="0" max="255"></div>
+    <p class="perfil-titulo" style="color:#ffab40;">Perfil rápido</p>
+    <div class="input-group"><label>Velocidad Base:</label><input type="number" id="vBaseRapida" min="0" max="255"></div>
+    <div class="input-group"><label>Velocidad Máx:</label><input type="number" id="vMaxRapida" min="0" max="255"></div>
     <div class="input-group" style="background: #333; padding: 5px; border-radius: 4px;">
       <label style="color:#00e676; font-weight:bold;">Trim Balance L/R (-100 a 100):</label>
       <input type="number" id="balance" min="-100" max="100">
@@ -124,6 +131,7 @@
     let cargadoInicial = false;
     let estadoGiros = false;
     let estadoCalibrado = false;
+    let estadoRapido = false;
     let ultimoUptime = -1;
 
     function actualizar() {
@@ -247,12 +255,24 @@
               btnG.style.background = "#ff9800";
           }
 
+          let btnP = document.getElementById('btnPerfil');
+          estadoRapido = data.rapido;
+          if (estadoRapido) {
+              btnP.innerText = `PERFIL: RÁPIDO (base ${data.vBaseRapida} · máx ${data.vMaxRapida})`;
+              btnP.style.background = "#ff6d00";
+          } else {
+              btnP.innerText = `PERFIL: NORMAL (base ${data.vBase} · máx ${data.vMax})`;
+              btnP.style.background = "#546e7a";
+          }
+
           if (!cargadoInicial) {
             document.getElementById('kp').value = data.kp;
             document.getElementById('ki').value = data.ki;
             document.getElementById('kd').value = data.kd;
             document.getElementById('vBase').value = data.vBase;
             document.getElementById('vMax').value = data.vMax;
+            document.getElementById('vBaseRapida').value = data.vBaseRapida;
+            document.getElementById('vMaxRapida').value = data.vMaxRapida;
             document.getElementById('balance').value = data.balance;
             document.getElementById('fPwm').value = data.fPwm;
             document.getElementById('umbral').value = data.umbral;
@@ -272,6 +292,10 @@
       fetch(`/actualizar?activo=${estado ? 1 : 0}`, { method: 'POST' }).then(() => actualizar());
     }
 
+    function togglePerfil() {
+      fetch(`/actualizar?rapido=${!estadoRapido ? 1 : 0}`, { method: 'POST' }).then(() => actualizar());
+    }
+
     function calibrar() {
       fetch('/actualizar?calibrar=1', { method: 'POST' }).then(() => actualizar());
     }
@@ -286,13 +310,15 @@
       let kd = document.getElementById('kd').value;
       let vBase = document.getElementById('vBase').value;
       let vMax = document.getElementById('vMax').value;
+      let vBaseRapida = document.getElementById('vBaseRapida').value;
+      let vMaxRapida = document.getElementById('vMaxRapida').value;
       let balance = document.getElementById('balance').value;
       let fPwm = document.getElementById('fPwm').value;
       let umbral = document.getElementById('umbral').value;
       let bNeo = document.getElementById('bNeo').value;
       let bTCS = document.getElementById('bTCS').value;
 
-      fetch(`/actualizar?kp=${kp}&ki=${ki}&kd=${kd}&vBase=${vBase}&vMax=${vMax}&balance=${balance}&fPwm=${fPwm}&umbral=${umbral}&bNeo=${bNeo}&bTCS=${bTCS}`, { method: 'POST' })
+      fetch(`/actualizar?kp=${kp}&ki=${ki}&kd=${kd}&vBase=${vBase}&vMax=${vMax}&vBaseRapida=${vBaseRapida}&vMaxRapida=${vMaxRapida}&balance=${balance}&fPwm=${fPwm}&umbral=${umbral}&bNeo=${bNeo}&bTCS=${bTCS}`, { method: 'POST' })
         .then(() => alert('Parámetros guardados permanentemente en la Raspberry Pi (config.json)'));
     }
 

@@ -41,7 +41,7 @@ GIRO_BUSQUEDA_MAX = 2.0    # Seguir girando hasta que el centro vea línea
 # El carrito gira sobre sí mismo para que los dos sensores exteriores crucen la
 # línea. Cada ciclo: izquierda 1 tramo, derecha 2 tramos e izquierda 1 tramo,
 # así termina centrado donde empezó.
-CALIB_VELOCIDAD     = 90    # PWM de las ruedas al girar
+CALIB_VELOCIDAD     = 180   # PWM de las ruedas al girar (mínimo para vencer la inercia; no lo limita velocidadMax)
 CALIB_TRAMO         = 0.30  # s girando desde el centro hacia un lado
 CALIB_CICLOS_MIN    = 2     # Ciclos mínimos antes de dar la muestra por buena
 CALIB_CICLOS_MAX    = 6     # Si tras estos ciclos no hay contraste, la calibración falla
@@ -54,6 +54,9 @@ PARAMETROS_POR_DEFECTO = {
     "kd": 12.0,
     "vBase": 110,
     "vMax": 160,
+    "vBaseRapida": 200,
+    "vMaxRapida": 255,
+    "rapido": False,
     "balance": 0,
     "fPwm": 500,
     "giros": False,
@@ -130,8 +133,11 @@ class Cerebro:
 
         # --- VARIABLES DE CONTROL E ILUMINACIÓN ---
         self.robotActivo = False
-        self.velocidadBase = 170
+        self.velocidadBase = 170         # Perfil normal
         self.velocidadMax = 200
+        self.velocidadBaseRapida = 200   # Perfil rápido
+        self.velocidadMaxRapida = 255
+        self.perfilRapido = False
         self.balanceMotores = 0  # Compensación L/R (-100 a 100)
 
         self.Kp = 0.0
@@ -215,6 +221,9 @@ class Cerebro:
         self.Kd = leer("kd", float)
         self.velocidadBase = leer("vBase", int)
         self.velocidadMax = leer("vMax", int)
+        self.velocidadBaseRapida = leer("vBaseRapida", int)
+        self.velocidadMaxRapida = leer("vMaxRapida", int)
+        self.perfilRapido = leer("rapido", bool)
         self.balanceMotores = leer("balance", int)
         self.frecuenciaPWM = leer("fPwm", int)
         self.girosHabilitados = leer("giros", bool)
@@ -229,6 +238,9 @@ class Cerebro:
             "kd": self.Kd,
             "vBase": self.velocidadBase,
             "vMax": self.velocidadMax,
+            "vBaseRapida": self.velocidadBaseRapida,
+            "vMaxRapida": self.velocidadMaxRapida,
+            "rapido": self.perfilRapido,
             "balance": self.balanceMotores,
             "fPwm": self.frecuenciaPWM,
             "giros": self.girosHabilitados,
@@ -405,8 +417,9 @@ class Cerebro:
         self.correccionPID = (self.Kp * self.error) + (self.Ki * self.integral) + (self.Kd * self.derivativa)
         self.ultimoError = self.error
 
-        baseIzq = self.velocidadBase + self.balanceMotores
-        baseDer = self.velocidadBase - self.balanceMotores
+        velocidadBase, _ = self.velocidadesPerfil()
+        baseIzq = velocidadBase + self.balanceMotores
+        baseDer = velocidadBase - self.balanceMotores
 
         velIzq = int(baseIzq + self.correccionPID)
         velDer = int(baseDer - self.correccionPID)
@@ -423,9 +436,16 @@ class Cerebro:
         suma = (-4 * latIzq) + (-2 * cIzq) + (2 * cDer) + (4 * latDer)
         return int(suma / activos)  # Trunca hacia 0 como la división entera de C
 
+    # Perfil de velocidad activo: (velocidad base, velocidad máxima)
+    def velocidadesPerfil(self):
+        if self.perfilRapido:
+            return self.velocidadBaseRapida, self.velocidadMaxRapida
+        return self.velocidadBase, self.velocidadMax
+
     def moverMotores(self, pwmIzq, pwmDer):
-        pwmIzq = constrain(pwmIzq, -self.velocidadMax, self.velocidadMax)
-        pwmDer = constrain(pwmDer, -self.velocidadMax, self.velocidadMax)
+        _, velocidadMax = self.velocidadesPerfil()
+        pwmIzq = constrain(pwmIzq, -velocidadMax, velocidadMax)
+        pwmDer = constrain(pwmDer, -velocidadMax, velocidadMax)
         return pwmIzq, pwmDer
 
     # La maniobra de giro original (bloqueante, con delay) como máquina de
@@ -449,13 +469,14 @@ class Cerebro:
             self.integral = 0
             return self.moverMotores(0, 0)
 
+        velocidadBase, _ = self.velocidadesPerfil()
         if self.faseGiro == "PARADA":
             return self.moverMotores(0, 0)
         if self.faseGiro == "AVANCE":
-            return self.moverMotores(self.velocidadBase, self.velocidadBase)
+            return self.moverMotores(velocidadBase, velocidadBase)
         if self.direccionGiro == -1:
-            return self.moverMotores(-self.velocidadBase, self.velocidadBase)
-        return self.moverMotores(self.velocidadBase, -self.velocidadBase)
+            return self.moverMotores(-velocidadBase, velocidadBase)
+        return self.moverMotores(velocidadBase, -velocidadBase)
 
     # -----------------------------------------------------------------
     # Calibración de los sensores exteriores (máquina de estados no
@@ -498,10 +519,11 @@ class Cerebro:
                 self.terminarCalibracion(False)
                 return self.moverMotores(0, 0)
 
+        # Sin moverMotores(): el giro de calibración no depende de la velocidadMax del perfil
         t = transcurrido % duracionCiclo
         if CALIB_TRAMO <= t < 3 * CALIB_TRAMO:
-            return self.moverMotores(CALIB_VELOCIDAD, -CALIB_VELOCIDAD)  # Derecha
-        return self.moverMotores(-CALIB_VELOCIDAD, CALIB_VELOCIDAD)      # Izquierda
+            return CALIB_VELOCIDAD, -CALIB_VELOCIDAD  # Derecha
+        return -CALIB_VELOCIDAD, CALIB_VELOCIDAD      # Izquierda
 
     def terminarCalibracion(self, exito):
         self.calibrando = False
@@ -554,6 +576,9 @@ class Cerebro:
                 "kd": self.Kd,
                 "vBase": self.velocidadBase,
                 "vMax": self.velocidadMax,
+                "vBaseRapida": self.velocidadBaseRapida,
+                "vMaxRapida": self.velocidadMaxRapida,
+                "rapido": self.perfilRapido,
                 "balance": self.balanceMotores,
                 "fPwm": self.frecuenciaPWM,
                 "bNeo": self.brilloNeoPixel,
@@ -611,6 +636,15 @@ class Cerebro:
                 huboCambioParametros = True
             if "vMax" in args:
                 self.velocidadMax = constrain(aEntero(args["vMax"]), 0, 255)
+                huboCambioParametros = True
+            if "vBaseRapida" in args:
+                self.velocidadBaseRapida = constrain(aEntero(args["vBaseRapida"]), 0, 255)
+                huboCambioParametros = True
+            if "vMaxRapida" in args:
+                self.velocidadMaxRapida = constrain(aEntero(args["vMaxRapida"]), 0, 255)
+                huboCambioParametros = True
+            if "rapido" in args:
+                self.perfilRapido = aEntero(args["rapido"]) == 1
                 huboCambioParametros = True
             if "balance" in args:
                 self.balanceMotores = constrain(aEntero(args["balance"]), -100, 100)
