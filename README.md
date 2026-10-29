@@ -21,11 +21,12 @@ Las dos placas se comunican por **UART a 460800 baudios** con un protocolo de te
 - **Dos perfiles de velocidad** (normal y rápido), cada uno con su velocidad base y su velocidad máxima, seleccionables desde el dashboard.
 - **Calibración antes de cada intento**: el carrito gira sobre sí mismo, mide el mínimo y el máximo de cada sensor exterior y fija un umbral propio para cada uno.
 - **Giro no bloqueante**: la maniobra en la intersección es una máquina de estados; el dashboard y el botón PARAR funcionan durante el giro.
-- **Sensor de color TCS34725**: clasificación en rojo, verde, azul, negro, blanco o saturado (solo informativa, no afecta al movimiento).
+- **Sensor de color TCS34725**: clasificación en rojo, verde, azul, negro, blanco o saturado.
+- **Acciones por color**: al detectar rojo, verde o azul, el carrito cambia de perfil de velocidad, se detiene 5 s o retrocede 3 s. La acción de cada color se elige en el dashboard antes de cada intento.
 - **Dashboard web** en la Pi: sensores en vivo, estado del enlace, diagnóstico y ajuste de todos los parámetros.
 - **Parámetros persistentes** en `config.json`, con escritura atómica.
 - **Doble failsafe**: el ESP32 para los motores si no recibe órdenes en 200 ms, y la Pi detiene el robot si no recibe sensores en 0,5 s o detecta un reinicio del ESP32.
-- **Arranque siempre detenido**: el robot nunca se mueve hasta pulsar INICIAR.
+- **Arranque siempre detenido**: el robot nunca se mueve hasta pulsar ARRANCAR (tras calibrar, pulsar INICIAR y asignar las acciones de color).
 
 ---
 
@@ -395,11 +396,13 @@ El campo **Umbral manual** solo se usa mientras no hay ninguna calibración (por
 
 Pon el sensor sobre distintos colores. Si muestra **SATURADO (BAJAR LED)**, baja **Brillo TCS LED**; si siempre muestra **OSCURO / NEGRO**, súbelo. Guarda.
 
+**Muy importante con las acciones por color:** pasa el sensor por el **fondo de la pista** y por la **línea** y comprueba que el dashboard **no** muestre ROJO, VERDE ni AZUL fuera de las marcas de color. Un fondo blanco neutro se puede clasificar como AZUL; si pasa, el carrito ejecutará la acción del azul donde no hay marca. Comprueba también que cada marca de color se reconoce con su nombre correcto.
+
 **9.4 Comprobar el sentido de los motores** (con las ruedas en el aire)
 
 1. Con **PERFIL: NORMAL**, pon valores suaves: **Velocidad Base** 180 (el mínimo para que el carrito venza la inercia), **Velocidad Máx** 220, **Kp** 10, **Ki** 0, **Kd** 0. Guarda.
 2. Calibra con el carrito **en la pista** (Parte 9.2): en el aire la calibración falla. Luego levántalo; la calibración sigue valiendo hasta que pulses INICIAR.
-3. Pon una tira de la pista bajo el sensor **CENTRO** y pulsa **INICIAR**: las dos ruedas deben girar **hacia delante** a la misma velocidad.
+3. Pon una tira de la pista bajo el sensor **CENTRO**, pulsa **INICIAR**, asigna cualquier acción a los tres colores y pulsa **ARRANCAR**: las dos ruedas deben girar **hacia delante** a la misma velocidad.
    - Si una rueda gira hacia atrás, intercambia los dos cables de ese motor en el driver.
 4. Mueve la línea bajo los sensores de la **izquierda**: la rueda **derecha** debe acelerar y la izquierda frenar (el carrito corrige hacia la línea). Con la línea a la derecha, al revés.
    - Si ocurre lo contrario, los motores izquierdo y derecho están intercambiados en el driver.
@@ -407,7 +410,7 @@ Pon el sensor sobre distintos colores. Si muestra **SATURADO (BAJAR LED)**, baja
 
 **9.5 Ajustar el PID en la pista**
 
-1. Pon el carrito en la pista con el sensor central sobre la línea, pulsa **CALIBRAR**, espera al **OK**, pulsa **INICIAR** y observa. Pulsa **PARAR** para cambiar valores y **Guardar**, y vuelve a **CALIBRAR** antes de cada nuevo intento.
+1. Pon el carrito en la pista con el sensor central sobre la línea, pulsa **CALIBRAR**, espera al **OK**, pulsa **INICIAR**, asigna las acciones de color, pulsa **ARRANCAR** y observa. Pulsa **PARAR** para cambiar valores y **Guardar**, y vuelve a **CALIBRAR** antes de cada nuevo intento.
 2. Sube **Kp** poco a poco hasta que el carrito siga la línea, aunque oscile.
 3. Sube **Kd** para reducir la oscilación. Como referencia, los valores por defecto son Kp 20 y Kd 12.
 4. Si con la línea recta el carrito se va siempre hacia un lado, corrige con **Trim Balance** (positivo acelera la rueda izquierda). Usa **Ki** solo si el balance no basta.
@@ -427,12 +430,18 @@ Los valores guardados quedan en `~/seguidor/config.json` y se conservan entre re
 4. **Colocar el carrito** sobre la línea, con el sensor central encima.
 5. **Revisar** que **BIFURCACIONES** está como quieres para esta pista y elegir el perfil con el botón **PERFIL** (NORMAL o RÁPIDO; el botón muestra la base y la máxima del perfil activo).
 6. **CALIBRAR**: el NeoPixel se pone **azul**, el carrito gira a ambos lados y vuelve. Espera a que la calibración diga **OK (lista para INICIAR)** (Parte 9.2).
-7. **INICIAR**: el NeoPixel se pone **verde** y el estado pasa a **CORRIENDO** (o **GIRANDO EN BIFURCACIÓN** durante un giro).
-8. **PARAR**: el carrito se detiene al instante, incluso en mitad de un giro. NeoPixel **rojo**.
-9. **Siguiente intento**: vuelve a colocar el carrito y repite desde el paso 6. Cada calibración vale para un solo INICIAR.
+7. **INICIAR**: se abre el panel **Acción para cada color**, con un desplegable para ROJO, VERDE y AZUL. Elige en cada uno:
+   - **Cambiar perfil normal/rápido**: alterna entre los dos perfiles de velocidad y sigue sin parar.
+   - **Detenerse 5 s**: para 5 s y continúa.
+   - **Retroceder 3 s**: va marcha atrás en recto 3 s y continúa. Al volver a pasar por esa misma marca no repite la acción.
+
+   Puedes repetir acción entre colores. El botón **ARRANCAR** se habilita cuando los tres colores tienen acción; **CANCELAR** cierra el panel.
+8. **ARRANCAR**: el NeoPixel se pone **verde** y el estado pasa a **CORRIENDO**. Durante la carrera el estado también puede mostrar **GIRANDO EN BIFURCACIÓN**, **DETENIDO POR COLOR (5 s)** o **RETROCEDIENDO POR COLOR (3 s)**. El recuadro de acciones muestra la última que se ejecutó.
+9. **PARAR**: el carrito se detiene al instante, incluso en mitad de un giro o de una acción de color. NeoPixel **rojo**. Si un color cambió el perfil, vuelve al elegido en el dashboard.
+10. **Siguiente intento**: vuelve a colocar el carrito y repite desde el paso 6. Cada calibración vale para un solo arranque y las acciones se eligen de nuevo cada vez.
 
 Comportamientos de seguridad que conviene conocer:
-- Si se reinicia el ESP32 o se corta el enlace, el carrito **se detiene solo** (también si estaba calibrando) y hay que volver a pulsar **INICIAR**, calibrando antes si hace falta. Si el ESP32 se reinició, el dashboard muestra un banner rojo con la causa.
+- Si se reinicia el ESP32 o se corta el enlace, el carrito **se detiene solo** (también si estaba calibrando o en una acción de color) y hay que repetir CALIBRAR → INICIAR → acciones → ARRANCAR. Si el ESP32 se reinició, el dashboard muestra un banner rojo con la causa.
 - Si la Pi deja de mandar órdenes, el ESP32 para los motores en 200 ms y pone el NeoPixel en **naranja**.
 - Con el enlace caído, **INICIAR no hace nada**.
 - Si el carrito pierde la línea, sigue corrigiendo hacia el último lado donde la vio; si no la recupera, pulsa **PARAR**.
@@ -478,7 +487,11 @@ Copiar solo esos dos archivos conserva tu `config.json` (los ajustes) y el `segu
 | Enlace **SIN CONEXIÓN** y NeoPixel naranja | TX y RX sin cruzar, GND sin conectar, cable suelto o consola serie activa (Parte 3.4). Mira el log: `journalctl -u seguidor -f`. |
 | Las tramas erróneas suben sin parar | Ruido o mal contacto en el enlace: cables más cortos, lejos de los motores, GND común firme. |
 | El dashboard no carga | Mismo Wi-Fi que la Pi; `systemctl status seguidor` debe decir *active (running)*. |
-| **INICIAR** no hace nada o pide calibrar | Falta una calibración correcta (cada una vale para un solo intento) o el enlace no está listo. Pulsa **CALIBRAR** y espera al **OK**; revisa que el enlace diga CONECTADO. |
+| **INICIAR** pide calibrar | Falta una calibración correcta (cada una vale para un solo intento). Pulsa **CALIBRAR** y espera al **OK**. |
+| **ARRANCAR** sigue deshabilitado | Falta elegir la acción de algún color en el panel. |
+| Al pulsar ARRANCAR dice que no arrancó | El enlace no está CONECTADO o la calibración se perdió (se canceló o se usó). Calibra de nuevo. |
+| El carrito se para o retrocede sin marca de color | El sensor clasifica el fondo o la línea como ROJO, VERDE o AZUL (un blanco neutro sale AZUL). Míralo en el panel del sensor de color (Parte 9.3). |
+| El carrito no reacciona a una marca de color | Mira en el dashboard que la marca se reconozca con su color. A velocidad alta, una marca estrecha puede pasar entre dos lecturas (se lee cada 100 ms): haz la marca más larga o prueba con el perfil normal. |
 | La calibración dice **FALLÓ: poco contraste** | El carrito no estaba centrado sobre la línea, estaba en el aire, o el giro es demasiado corto para que el sensor cruce la línea: sube `CALIB_TRAMO` (Parte 9.2). |
 | Al calibrar, el carrito gira tanto que se sale de la línea | Baja `CALIB_TRAMO` o `CALIB_VELOCIDAD` en `cerebro.py` y reinicia el servicio. |
 | Una rueda gira hacia atrás | Intercambia los dos cables de ese motor en el driver (Parte 9.4). |
@@ -528,7 +541,7 @@ arduino-cli upload  --fqbn esp32:esp32:esp32s3 -p <COMx> ESP32_S3_Esclavo
 |---|---|---|
 | `/` | GET | Dashboard |
 | `/estado` | GET | JSON con sensores, color, estado, parámetros y diagnóstico |
-| `/actualizar?param=valor&...` | POST | Cambia parámetros (query string). `activo=1/0` arranca o detiene el robot (arrancar exige una calibración correcta sin usar) y `calibrar=1` inicia la calibración; ninguno de los dos se guarda |
+| `/actualizar?param=valor&...` | POST | Cambia parámetros (query string). `activo=1/0` arranca o detiene el robot (arrancar exige una calibración correcta sin usar y `accionRojo`, `accionVerde` y `accionAzul` con `PERFIL`, `DETENER` o `RETROCEDER`) y `calibrar=1` inicia la calibración; ninguno de los dos se guarda |
 
 ### Protocolo serie
 

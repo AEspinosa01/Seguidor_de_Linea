@@ -47,6 +47,19 @@ CALIB_CICLOS_MIN    = 2     # Ciclos mínimos antes de dar la muestra por buena
 CALIB_CICLOS_MAX    = 6     # Si tras estos ciclos no hay contraste, la calibración falla
 CALIB_CONTRASTE_MIN = 600   # Diferencia mínima entre máximo y mínimo de cada sensor (cuentas del ADC)
 
+# --- ACCIONES POR COLOR (sensor TCS34725) ---
+# Con el carrito en marcha, al detectar ROJO, VERDE o AZUL se ejecuta la acción
+# que se le asignó a ese color en el dashboard antes de ARRANCAR
+ACCIONES_COLOR = {
+    "PERFIL": "Cambiar perfil normal/rápido",
+    "DETENER": "Detenerse 5 s",
+    "RETROCEDER": "Retroceder 3 s",
+}
+COLORES_ACCION = {"ROJO": "accionRojo", "VERDE": "accionVerde", "AZUL": "accionAzul"}  # Color -> parámetro de /actualizar
+ACCION_PAUSA     = 5.0  # s detenido
+ACCION_RETROCESO = 3.0  # s marcha atrás
+COLOR_REARME     = 0.5  # s sin ver un color para que pueda volver a disparar su acción
+
 # Valores por defecto (primer arranque o config.json borrado); los mismos que tenía la NVS
 PARAMETROS_POR_DEFECTO = {
     "kp": 20.0,
@@ -163,6 +176,16 @@ class Cerebro:
         self.umbralIzq = None           # None = sin calibrar: se usa umbralGiro
         self.umbralDer = None
         self.resultadoCalibracion = "PENDIENTE"
+
+        # --- ACCIONES POR COLOR ---
+        self.accionesColor = {"ROJO": None, "VERDE": None, "AZUL": None}  # Se eligen en cada ARRANCAR
+        self.accionColor = None              # Acción en curso: None, "DETENER" o "RETROCEDER"
+        self.inicioAccion = 0.0
+        self.perfilCambiadoPorColor = False  # La acción PERFIL invierte el perfil solo durante la carrera
+        self.colorBloqueado = None           # Color que ya disparó su acción y aún no se rearmó
+        self.ultimaVezColorBloqueado = 0.0
+        self.colorIgnorarUnaVez = None       # Tras RETROCEDER, el carrito vuelve a pasar por la misma marca
+        self.ultimaAccion = "NINGUNA"
 
         self.error = 0
         self.ultimoError = 0
@@ -281,6 +304,7 @@ class Cerebro:
         self.robotActivo = False
         self.faseGiro = None
         self.cancelarCalibracion()
+        self.reiniciarAccionesColor()
         self.actualizarLEDEstado()
 
     def enlaceListo(self):
@@ -327,6 +351,7 @@ class Cerebro:
                 raise ValueError(cuerpo)
             self.rgbR, self.rgbG, self.rgbB, self.rgbC = (int(c) for c in campos[1:])
             self.colorDetectado = identificarColor(self.rgbR, self.rgbG, self.rgbB, self.rgbC)
+            self.procesarColorAccion(ahora)
             return None
 
         if tipo in ("H", "I"):  # H|I,uptime,tcs,errores,causa
@@ -343,6 +368,7 @@ class Cerebro:
                 self.robotActivo = False
                 self.faseGiro = None
                 self.cancelarCalibracion()
+                self.reiniciarAccionesColor()
                 self.enviarConfiguracionESP()
                 print(f"-> ESP32 conectado. Causa de su último reinicio: {campos[4]}")
             self.uptimeESP = uptime
@@ -367,6 +393,7 @@ class Cerebro:
         self.robotActivo = False
         self.faseGiro = None
         self.cancelarCalibracion()
+        self.reiniciarAccionesColor()
 
     def tomarSalida(self, motores, ahora):
         """Bytes a escribir en el puerto: la orden de motores primero y luego lo pendiente."""
@@ -395,6 +422,11 @@ class Cerebro:
 
         if self.faseGiro is not None:
             return self.avanzarGiro(irCentro, ahora)
+
+        if self.accionColor is not None:
+            motores = self.avanzarAccionColor(ahora)
+            if motores is not None:
+                return motores
 
         # Sobre la marca, los sensores exteriores leen por ENCIMA del umbral
         umbralIzq, umbralDer = self.umbralesExteriores()
@@ -437,9 +469,13 @@ class Cerebro:
         suma = (-4 * latIzq) + (-2 * cIzq) + (2 * cDer) + (4 * latDer)
         return int(suma / activos)  # Trunca hacia 0 como la división entera de C
 
+    # El perfil elegido en el dashboard, invertido si una acción de color lo cambió en esta carrera
+    def perfilActivoRapido(self):
+        return self.perfilRapido != self.perfilCambiadoPorColor
+
     # Perfil de velocidad activo: (velocidad base, velocidad máxima)
     def velocidadesPerfil(self):
-        if self.perfilRapido:
+        if self.perfilActivoRapido():
             return self.velocidadBaseRapida, self.velocidadMaxRapida
         return self.velocidadBase, self.velocidadMax
 
@@ -548,6 +584,67 @@ class Cerebro:
             self.resultadoCalibracion = "CANCELADA"
 
     # -----------------------------------------------------------------
+    # Acciones por color: se disparan con las tramas C (cada 100 ms) y,
+    # como el giro, avanzan una vez por trama S sin bloquear
+    # -----------------------------------------------------------------
+
+    def reiniciarAccionesColor(self):
+        self.accionColor = None
+        self.perfilCambiadoPorColor = False
+        self.colorBloqueado = None
+        self.colorIgnorarUnaVez = None
+
+    def procesarColorAccion(self, ahora):
+        if not self.robotActivo:
+            return
+        color = self.colorDetectado
+
+        # Un color que ya disparó su acción no vuelve a hacerlo hasta pasar
+        # COLOR_REARME s sin verlo: así cada marca dispara una sola vez
+        if self.colorBloqueado is not None:
+            if color == self.colorBloqueado:
+                self.ultimaVezColorBloqueado = ahora
+                return
+            if ahora - self.ultimaVezColorBloqueado >= COLOR_REARME:
+                self.colorBloqueado = None
+
+        if color not in COLORES_ACCION:
+            return
+        if self.faseGiro is not None or self.accionColor is not None:
+            return  # Ocupado: si al terminar sigue sobre el color, se dispara entonces
+
+        self.colorBloqueado = color
+        self.ultimaVezColorBloqueado = ahora
+        if self.colorIgnorarUnaVez == color:
+            # Es la marca que provocó el último retroceso: no repetir la acción al volver a pasar
+            self.colorIgnorarUnaVez = None
+            return
+
+        accion = self.accionesColor[color]
+        self.ultimaAccion = f"{color}: {ACCIONES_COLOR[accion]}"
+        print(f"-> Color {color}: {ACCIONES_COLOR[accion]}")
+        if accion == "PERFIL":
+            self.perfilCambiadoPorColor = not self.perfilCambiadoPorColor
+        else:
+            self.accionColor = accion
+            self.inicioAccion = ahora
+            if accion == "RETROCEDER":
+                self.colorIgnorarUnaVez = color
+
+    def avanzarAccionColor(self, ahora):
+        """Motores de la acción en curso, o None si acaba de terminar."""
+        duracion = ACCION_PAUSA if self.accionColor == "DETENER" else ACCION_RETROCESO
+        if ahora - self.inicioAccion >= duracion:
+            self.accionColor = None
+            self.ultimoError = 0  # Reanuda el PID limpio, como tras un giro
+            self.integral = 0
+            return None
+        if self.accionColor == "DETENER":
+            return self.moverMotores(0, 0)
+        velocidadBase, _ = self.velocidadesPerfil()
+        return self.moverMotores(-(velocidadBase + self.balanceMotores), -(velocidadBase - self.balanceMotores))
+
+    # -----------------------------------------------------------------
     # Dashboard
     # -----------------------------------------------------------------
 
@@ -572,6 +669,10 @@ class Cerebro:
                 },
                 "umbralIzq": umbralIzq,
                 "umbralDer": umbralDer,
+                "acciones": dict(self.accionesColor),
+                "accionEnCurso": self.accionColor,
+                "ultimaAccion": self.ultimaAccion,
+                "perfilActivoRapido": self.perfilActivoRapido(),
                 "kp": self.Kp,
                 "ki": self.Ki,
                 "kd": self.Kd,
@@ -599,20 +700,28 @@ class Cerebro:
 
             if "activo" in args:
                 if aEntero(args["activo"]) == 1:
-                    # Cada intento exige una calibración correcta previa, que se consume al arrancar
-                    puedeArrancar = self.enlaceListo() and self.calibracionValida and not self.calibrando
+                    # Cada intento exige una calibración correcta previa (se consume al arrancar)
+                    # y una acción asignada a cada color
+                    acciones = {color: args.get(clave, "").strip().upper() for color, clave in COLORES_ACCION.items()}
+                    accionesValidas = all(accion in ACCIONES_COLOR for accion in acciones.values())
+                    puedeArrancar = (self.enlaceListo() and self.calibracionValida
+                                     and not self.calibrando and accionesValidas)
                     if puedeArrancar and not self.robotActivo:
                         # Arranque limpio: descarta el estado PID de la carrera anterior
                         self.error = 0
                         self.ultimoError = 0
                         self.integral = 0
                         self.derivativa = 0
+                        self.accionesColor = acciones
+                        self.reiniciarAccionesColor()
+                        self.ultimaAccion = "NINGUNA"
                         self.robotActivo = True
                         self.calibracionValida = False
                 else:
                     self.robotActivo = False
                     self.faseGiro = None
                     self.cancelarCalibracion()
+                    self.reiniciarAccionesColor()
                 self.actualizarLEDEstado()
             if "calibrar" in args and aEntero(args["calibrar"]) == 1:
                 if self.enlaceListo() and not self.robotActivo and not self.calibrando:

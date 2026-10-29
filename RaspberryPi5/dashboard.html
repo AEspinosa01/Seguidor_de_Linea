@@ -23,6 +23,12 @@
     .btn-calib { background: #2962ff; color: white; width: 93%; }
     .btn-perfil { background: #546e7a; color: white; width: 93%; }
     .perfil-titulo { margin: 10px 0 0 0; text-align: left; font-weight: bold; }
+    .panel-acciones { display: none; margin-top: 10px; background: #263238; padding: 10px; border-radius: 6px; border: 1px solid #00838f; }
+    .panel-acciones select { width: 60%; padding: 6px; border-radius: 4px; border: 1px solid #444; background: #2a2a2a; color: #fff; }
+    .btn-arrancar { background: #00c853; color: white; width: 93%; }
+    .btn-arrancar:disabled { background: #455a64; color: #90a4ae; cursor: not-allowed; }
+    .btn-cancelar { background: #37474f; color: white; width: 93%; font-size: 13px; padding: 8px; }
+    .status-accion { background: rgba(255,171,0,0.25); color: #ffd740; }
     .calib-info { font-size: 13px; color: #aaa; margin-top: 8px; background: #141414; padding: 8px; border-radius: 4px; border: 1px solid #2a2a2a; }
     .calib-ok { color: #00e676; }
     .calib-mal { color: #ff5252; }
@@ -66,10 +72,23 @@
       <button id="btnPerfil" class="btn btn-perfil" onclick="togglePerfil()">PERFIL: NORMAL</button>
       <button class="btn btn-calib" onclick="calibrar()">CALIBRAR SENSORES EXTERIORES</button>
     </div>
+    <!-- Se abre con INICIAR: hay que asignar una acción a cada color para poder ARRANCAR -->
+    <div id="panelAcciones" class="panel-acciones">
+      <h4 style="margin: 0 0 8px 0; color: #80deea;">Acción para cada color</h4>
+      <div class="input-group"><label style="color:#ff5252; font-weight:bold;">ROJO:</label><select id="accionRojo" class="sel-accion" onchange="revisarAcciones()"></select></div>
+      <div class="input-group"><label style="color:#69f0ae; font-weight:bold;">VERDE:</label><select id="accionVerde" class="sel-accion" onchange="revisarAcciones()"></select></div>
+      <div class="input-group"><label style="color:#40c4ff; font-weight:bold;">AZUL:</label><select id="accionAzul" class="sel-accion" onchange="revisarAcciones()"></select></div>
+      <button id="btnArrancar" class="btn btn-arrancar" onclick="arrancar()" disabled>ARRANCAR</button>
+      <button class="btn btn-cancelar" onclick="ocultarAcciones()">CANCELAR</button>
+    </div>
     <div class="calib-info">
       Calibración: <strong id="infoCalib">PENDIENTE</strong><br>
       MEM. IZQ: mín <strong id="calMinIzq">-</strong> · máx <strong id="calMaxIzq">-</strong> · umbral <strong id="calUmbralIzq">-</strong><br>
       MEM. DER: mín <strong id="calMinDer">-</strong> · máx <strong id="calMaxDer">-</strong> · umbral <strong id="calUmbralDer">-</strong>
+    </div>
+    <div class="calib-info">
+      Acciones: <strong id="infoAcciones">sin asignar</strong><br>
+      Última acción por color: <strong id="infoUltimaAccion">NINGUNA</strong>
     </div>
   </div>
 
@@ -132,6 +151,14 @@
     let estadoGiros = false;
     let estadoCalibrado = false;
     let estadoRapido = false;
+
+    // Mismas claves que ACCIONES_COLOR en cerebro.py
+    const ACCIONES = {
+      "PERFIL": "Cambiar perfil normal/rápido",
+      "DETENER": "Detenerse 5 s",
+      "RETROCEDER": "Retroceder 3 s",
+    };
+    const SELECTORES_ACCION = ['accionRojo', 'accionVerde', 'accionAzul'];
     let ultimoUptime = -1;
 
     function actualizar() {
@@ -230,10 +257,24 @@
           document.getElementById('calUmbralIzq').innerText = data.umbralIzq;
           document.getElementById('calUmbralDer').innerText = data.umbralDer;
 
+          // ---ACCIONES POR COLOR---
+          let a = data.acciones;
+          document.getElementById('infoAcciones').innerText = a.ROJO
+            ? `ROJO → ${ACCIONES[a.ROJO]} · VERDE → ${ACCIONES[a.VERDE]} · AZUL → ${ACCIONES[a.AZUL]}`
+            : "sin asignar";
+          document.getElementById('infoUltimaAccion').innerText = data.ultimaAccion;
+          if (data.activo) ocultarAcciones();
+
           let badge = document.getElementById('statusBadge');
           if (data.calibrando) {
             badge.innerText = "ESTADO: CALIBRANDO SENSORES";
             badge.className = "status status-calibrando";
+          } else if (data.activo && data.accionEnCurso === "DETENER") {
+            badge.innerText = "ESTADO: DETENIDO POR COLOR (5 s)";
+            badge.className = "status status-accion";
+          } else if (data.activo && data.accionEnCurso === "RETROCEDER") {
+            badge.innerText = "ESTADO: RETROCEDIENDO POR COLOR (3 s)";
+            badge.className = "status status-accion";
           } else if (data.activo && data.girando) {
             badge.innerText = "ESTADO: GIRANDO EN BIFURCACIÓN";
             badge.className = "status status-girando";
@@ -264,6 +305,9 @@
               btnP.innerText = `PERFIL: NORMAL (base ${data.vBase} · máx ${data.vMax})`;
               btnP.style.background = "#546e7a";
           }
+          if (data.activo && data.perfilActivoRapido !== data.rapido) {
+              btnP.innerText += ` → POR COLOR: ${data.perfilActivoRapido ? "RÁPIDO" : "NORMAL"}`;
+          }
 
           if (!cargadoInicial) {
             document.getElementById('kp').value = data.kp;
@@ -284,12 +328,49 @@
         .catch(err => { console.log("Perdiendo conexión con la Raspberry Pi..."); });
     }
 
+    // INICIAR no arranca: abre el panel para asignar una acción a cada color
     function toggleRobot(estado) {
       if (estado && !estadoCalibrado) {
         alert('Calibra los sensores exteriores antes de cada intento (botón CALIBRAR).');
         return;
       }
-      fetch(`/actualizar?activo=${estado ? 1 : 0}`, { method: 'POST' }).then(() => actualizar());
+      if (estado) {
+        mostrarAcciones();
+        return;
+      }
+      ocultarAcciones();
+      fetch('/actualizar?activo=0', { method: 'POST' }).then(() => actualizar());
+    }
+
+    function mostrarAcciones() {
+      // Cada intento empieza con los tres colores sin asignar
+      SELECTORES_ACCION.forEach(id => {
+        let sel = document.getElementById(id);
+        sel.innerHTML = '<option value="">— Elige una acción —</option>' +
+          Object.entries(ACCIONES).map(([clave, texto]) => `<option value="${clave}">${texto}</option>`).join('');
+      });
+      document.getElementById('btnArrancar').disabled = true;
+      document.getElementById('panelAcciones').style.display = 'block';
+    }
+
+    function ocultarAcciones() {
+      document.getElementById('panelAcciones').style.display = 'none';
+    }
+
+    function revisarAcciones() {
+      let completas = SELECTORES_ACCION.every(id => document.getElementById(id).value !== '');
+      document.getElementById('btnArrancar').disabled = !completas;
+    }
+
+    function arrancar() {
+      let params = SELECTORES_ACCION.map(id => `${id}=${document.getElementById(id).value}`).join('&');
+      fetch(`/actualizar?activo=1&${params}`, { method: 'POST' })
+        .then(() => fetch('/estado'))
+        .then(res => res.json())
+        .then(data => {
+          if (!data.activo) alert('El carrito no arrancó: revisa que el enlace esté CONECTADO y que la calibración siga en OK.');
+          actualizar();
+        });
     }
 
     function togglePerfil() {

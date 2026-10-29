@@ -163,7 +163,7 @@ El ESP32 marca el ritmo: cada trama `S` (100 Hz) dispara un paso de control en l
 - **Sin tramas `S` durante 0,5 s**: la Pi da el enlace por perdido y detiene el robot.
 - **Sin órdenes `M` durante 200 ms**: el ESP32 para los motores por su cuenta y pone el NeoPixel en naranja. Cuando vuelven las órdenes, recupera el último color que mandó la Pi.
 
-Tras cualquier corte hay que volver a pulsar **INICIAR** (y **CALIBRAR** antes, si la calibración ya se usó o se canceló). Con el enlace caído, INICIAR no hace nada.
+Tras cualquier corte hay que repetir **CALIBRAR → INICIAR → acciones → ARRANCAR** (la calibración solo se puede saltar si no se usó ni se canceló). Con el enlace caído, INICIAR no hace nada.
 
 ---
 
@@ -179,7 +179,9 @@ flowchart TD
     B -- No --> Z[M,0,0]
     B -- Sí --> G{¿Giro en curso?}
     G -- Sí --> H[Avanzar maniobra de giro]
-    G -- No --> C[Actualizar memoria de giro<br/>con sensores exteriores]
+    G -- No --> X{¿Acción de color<br/>en curso?}
+    X -- Sí --> Y[Detenido o retrocediendo<br/>hasta que acabe el tiempo]
+    X -- No --> C[Actualizar memoria de giro<br/>con sensores exteriores]
     C --> D{¿Bifurcaciones activas<br/>y ambos laterales en línea?}
     D -- Sí --> E[Iniciar giro]
     D -- No --> F[Calcular error → PID]
@@ -289,6 +291,37 @@ Constantes, al principio de `cerebro.py`:
 
 Los umbrales calibrados no se guardan en `config.json`: tras reiniciar la Pi hay que calibrar de nuevo, como antes de cualquier intento.
 
+### 5.6 Acciones por color
+
+Con el carrito en marcha, cuando el sensor de color (sección 6) detecta **ROJO**, **VERDE** o **AZUL**, el carrito ejecuta la acción asignada a ese color:
+
+| Acción (clave) | Qué hace |
+|---|---|
+| `PERFIL` | Cambia entre el perfil normal y el rápido (sección 5.2.1) y sigue la línea sin parar |
+| `DETENER` | Para los motores 5 s (`ACCION_PAUSA`) y luego sigue la línea |
+| `RETROCEDER` | Va marcha atrás en línea recta 3 s (`ACCION_RETROCESO`) a la velocidad base del perfil activo, con el balance aplicado, y luego sigue la línea |
+
+**Asignación antes de cada intento.** El flujo de arranque es **CALIBRAR → INICIAR → elegir acciones → ARRANCAR**:
+
+1. **INICIAR** (con la calibración en OK) ya no arranca el carrito: abre un panel con un desplegable por color, los tres vacíos.
+2. Cada color admite cualquiera de las tres acciones, y varios colores pueden tener la misma.
+3. Cuando los tres colores tienen acción se habilita **ARRANCAR**, que es el botón que pone el carrito en marcha. **CANCELAR** cierra el panel sin arrancar.
+4. La Pi también lo comprueba: `activo=1` solo arranca si llegan `accionRojo`, `accionVerde` y `accionAzul` con una acción válida, además del enlace y la calibración. Las acciones no se guardan en `config.json`: se eligen en cada intento.
+
+**Cuándo se dispara una acción** (`procesarColorAccion()`, con cada trama `C`, es decir, cada 100 ms):
+
+- Solo con el robot en marcha, y no durante un giro de bifurcación ni durante otra acción. Si al terminar el giro o la acción el carrito sigue sobre el color, se dispara entonces.
+- Cada marca dispara **una sola vez**: después de disparar, ese color queda bloqueado hasta que pasan `COLOR_REARME` (0,5 s) sin verlo. Así el carrito no repite la acción mientras está parado encima de la marca o si la lectura parpadea al cruzarla.
+- Tras **RETROCEDER**, el carrito vuelve hacia delante y pasa otra vez por la marca que provocó el retroceso. Esa pasada se ignora (`colorIgnorarUnaVez`) para no entrar en un bucle de retrocesos. La siguiente marca de ese color sí dispara.
+
+**Perfil cambiado por color.** La acción `PERFIL` no modifica el perfil elegido en el dashboard ni `config.json`: invierte el perfil solo durante esa carrera (`perfilCambiadoPorColor`, que lee `perfilActivoRapido()`). Al parar, el carrito vuelve al perfil elegido. Durante la carrera, el botón PERFIL muestra el perfil en uso (`→ POR COLOR: …`).
+
+**Cancelación.** PARAR, la pérdida del enlace o un reinicio del ESP32 cancelan la acción en curso y el cambio de perfil por color.
+
+Al terminar DETENER o RETROCEDER, el PID se reanuda con el error y la integral a cero, como tras un giro. Durante la acción no se actualiza la memoria de bifurcaciones ni se detectan intersecciones.
+
+Durante la acción, el estado del dashboard muestra **DETENIDO POR COLOR (5 s)** o **RETROCEDIENDO POR COLOR (3 s)**, y el recuadro de acciones muestra la asignación de la carrera y la última acción ejecutada. Las constantes `ACCION_*` y `COLOR_REARME` están al principio de `cerebro.py`.
+
 ---
 
 ## 6. Sensor de color
@@ -304,7 +337,9 @@ El ESP32 lee los registros del TCS34725 con `tcs.read16()` cada 100 ms (sin la e
 | B normalizado > 0.32 | `AZUL` |
 | Resto | `BLANCO / OTRO` |
 
-El color sigue sin influir en el movimiento; solo se muestra en el dashboard.
+Solo los resultados `ROJO`, `VERDE` y `AZUL` disparan acciones (sección 5.6); el resto solo se muestra en el dashboard.
+
+> ⚠️ Con estos umbrales, un blanco neutro (R ≈ G ≈ B) o ligeramente verdoso se clasifica como **AZUL**, porque B normalizado queda en torno a 0,33 > 0,32. Antes de correr, comprueba en el dashboard qué color marca el sensor sobre el fondo y sobre la línea. Si marca ROJO, VERDE o AZUL fuera de las marcas, el carrito ejecutará acciones donde no debe.
 
 ---
 
@@ -318,6 +353,7 @@ Se abre en `http://<IP-de-la-Pi>/`. Es el mismo panel que antes; consulta el est
 - Botón **PERFIL** (NORMAL / RÁPIDO) con la base y la máxima del perfil activo, y dos grupos de campos de velocidad, uno por perfil (sección 5.2.1).
 - Botón **CALIBRAR SENSORES EXTERIORES** y recuadro con el resultado de la calibración y el mínimo, máximo y umbral de cada sensor exterior (sección 5.5). El estado muestra **CALIBRANDO SENSORES** mientras dura.
 - Los recuadros MEM. IZQ y MEM. DER se iluminan según el umbral propio de cada sensor.
+- **INICIAR** abre el panel **Acción para cada color** con un desplegable por color y los botones **ARRANCAR** (se habilita con los tres colores asignados) y **CANCELAR**. Un recuadro muestra las acciones de la carrera y la última ejecutada, y el estado indica **DETENIDO POR COLOR** o **RETROCEDIENDO POR COLOR** (sección 5.6).
 - El banner rojo de reinicio se refiere al ESP32 (su uptime bajó).
 
 ### 7.1 Endpoints HTTP
@@ -332,7 +368,8 @@ Parámetros de `/actualizar` (los mismos que antes):
 
 | Parámetro | Efecto | ¿Se guarda? |
 |---|---|---|
-| `activo` (0/1) | Arranca o detiene el robot y cambia el LED. Sin enlace o sin una calibración correcta pendiente de usar, no arranca. `0` también cancela una calibración en curso | No |
+| `activo` (0/1) | Arranca o detiene el robot y cambia el LED. Para arrancar (`1`) hacen falta el enlace, una calibración correcta pendiente de usar y los tres parámetros `accionRojo`, `accionVerde` y `accionAzul`. `0` también cancela una calibración o una acción de color en curso | No |
+| `accionRojo`, `accionVerde`, `accionAzul` | Acción de cada color para la carrera que arranca: `PERFIL`, `DETENER` o `RETROCEDER`. Solo se leen junto con `activo=1` | No |
 | `calibrar` (1) | Inicia la calibración de los sensores exteriores (solo con enlace y el robot detenido) | No |
 | `giros` (0/1) | Activa o desactiva las bifurcaciones | Sí |
 | `umbral` | Umbral manual de los sensores analógicos, usado solo mientras no hay calibración | Sí |
@@ -347,7 +384,7 @@ Parámetros de `/actualizar` (los mismos que antes):
 
 Los valores fuera de rango se recortan igual que antes: `umbral` 0–4095, `vBase`, `vMax`, `vBaseRapida` y `vMaxRapida` 0–255, `balance` -100 a 100, `fPwm` 100–40000 Hz y los brillos 0–255. Kp, Ki y Kd no tienen límite. Un texto no numérico cuenta como 0, como hacía `toInt()` / `toFloat()`.
 
-`/estado` devuelve los mismos campos que antes más `enlace`, `girando`, `tcs`, `tramasMalasPi`, `tramasMalasESP` y `uptimePi`, y los de la calibración: `calibrando`, `calibrado` (hay una calibración correcta sin usar), `resultadoCalib`, `calib` (`minIzq`, `maxIzq`, `minDer`, `maxDer`), `umbralIzq` y `umbralDer` (umbrales en uso). `uptime` y `causaRst` son los del ESP32.
+`/estado` devuelve los mismos campos que antes más `enlace`, `girando`, `tcs`, `tramasMalasPi`, `tramasMalasESP` y `uptimePi`, y los de la calibración: `calibrando`, `calibrado` (hay una calibración correcta sin usar), `resultadoCalib`, `calib` (`minIzq`, `maxIzq`, `minDer`, `maxDer`), `umbralIzq` y `umbralDer` (umbrales en uso); y los de las acciones por color: `acciones` (acción de cada color en la carrera), `accionEnCurso` (`DETENER`, `RETROCEDER` o `null`), `ultimaAccion` y `perfilActivoRapido` (perfil en uso, incluido el cambio por color). `uptime` y `causaRst` son los del ESP32.
 
 ---
 
@@ -441,5 +478,6 @@ Los parámetros que había guardados en la NVS del ESP32 **no se migran solos**.
 - **El control depende del enlace**: un cable suelto detiene el robot (a propósito). Fija bien los tres cables de la UART.
 - **Linux no es tiempo real**: la Pi responde a 100 Hz sin problema, pero un pico de carga muy alto podría retrasar alguna orden. El failsafe de 200 ms cubre el peor caso.
 - **El pin INT del TCS** sigue configurado pero sin uso: el sensor se lee por sondeo cada 100 ms.
-- **El color no influye en el movimiento**.
+- **El color se lee cada 100 ms**: a velocidad alta, una marca de color estrecha puede pasar entre dos lecturas y no detectarse. Si ocurre, haz las marcas más largas o baja `INTERVALO_RGB` en el ESP32 (no menos de unos 30 ms, por el tiempo de integración de 24 ms del TCS34725; requiere reprogramarlo).
+- **Retroceso en línea recta**: RETROCEDER no sigue la línea marcha atrás, así que en una curva el carrito puede salirse de ella.
 - **Intersecciones con bifurcaciones desactivadas**: las intersecciones simétricas dan error 0, así que el robot sigue recto.
