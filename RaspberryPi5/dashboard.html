@@ -76,6 +76,7 @@
     <!-- Se abre con INICIAR: hay que asignar una acción a cada color para poder ARRANCAR -->
     <div id="panelAcciones" class="panel-acciones">
       <h4 style="margin: 0 0 8px 0; color: #80deea;">Acción para cada color</h4>
+      <p id="avisoRefs" style="display:none; color:#ffab40; font-size:12px; margin:0 0 8px 0;">⚠ Faltan referencias de color: con la clasificación automática los colores NO disparan acciones. Guárdalas en la tarjeta del sensor de color.</p>
       <div class="input-group"><label style="color:#ff5252; font-weight:bold;">ROJO:</label><select id="accionRojo" class="sel-accion" onchange="revisarAcciones()"></select></div>
       <div class="input-group"><label style="color:#69f0ae; font-weight:bold;">VERDE:</label><select id="accionVerde" class="sel-accion" onchange="revisarAcciones()"></select></div>
       <div class="input-group"><label style="color:#40c4ff; font-weight:bold;">AZUL:</label><select id="accionAzul" class="sel-accion" onchange="revisarAcciones()"></select></div>
@@ -215,6 +216,7 @@
             : `AUTOMÁTICA (faltan: ${faltan.join(', ')})`;
           document.getElementById('infoRefs').innerText = REFERENCIAS.filter(k => refs[k])
             .map(k => `${k}: ${refs[k].join(' / ')}`).join(' · ');
+          document.getElementById('avisoRefs').style.display = data.clasificacionPorReferencias ? 'none' : 'block';
 
           // Normalización RGB dinámica para el fondo CSS
           if (data.rgb.c > 50) {

@@ -90,7 +90,15 @@ PARAMETROS_POR_DEFECTO = {
     "giros": False,
     "umbral": 2000,
     "bNeo": 255,
-    "bTCS": 180,
+    "bTCS": 255,
+    # Lecturas reales de la pista con el LED del TCS a 255 (r, g, b, clear)
+    "coloresRef": {
+        "FONDO": [343, 218, 168, 727],
+        "LINEA": [33, 22, 18, 60],
+        "ROJO": [280, 52, 55, 353],
+        "VERDE": [60, 85, 45, 184],
+        "AZUL": [55, 81, 92, 213],
+    },
 }
 
 
@@ -273,7 +281,7 @@ class Cerebro:
 
         # Referencias de color: solo se aceptan claves conocidas con cuatro valores enteros
         self.coloresRef = {}
-        referencias = datos.get("coloresRef", {})
+        referencias = datos.get("coloresRef", PARAMETROS_POR_DEFECTO["coloresRef"])
         if isinstance(referencias, dict):
             for clave, valores in referencias.items():
                 if clave in COLORES_REFERENCIA and isinstance(valores, list) and len(valores) == 4:
@@ -639,10 +647,16 @@ class Cerebro:
             return r / total, g / total, b / total, c / brilloFondo
 
         medido = rasgos(r, g, b, c)
+
+        # Con pocas cuentas (la línea negra) el tono es puro ruido: su peso baja en
+        # proporción al brillo por debajo del color de referencia más oscuro
+        brilloColorMasOscuro = min(rasgos(*self.coloresRef[clave])[3] for clave in ("ROJO", "VERDE", "AZUL"))
+        pesoTono = PESO_TONO * min(1.0, medido[3] / max(brilloColorMasOscuro, 1e-6))
+
         mejorClave, mejorDistancia = None, None
         for clave, referencia in self.coloresRef.items():
             ref = rasgos(*referencia)
-            distancia = (PESO_TONO * sum((medido[i] - ref[i]) ** 2 for i in range(3))
+            distancia = (pesoTono * sum((medido[i] - ref[i]) ** 2 for i in range(3))
                          + (medido[3] - ref[3]) ** 2)
             if mejorDistancia is None or distancia < mejorDistancia:
                 mejorClave, mejorDistancia = clave, distancia
@@ -655,7 +669,9 @@ class Cerebro:
         self.colorIgnorarUnaVez = None
 
     def procesarColorAccion(self, ahora):
-        if not self.robotActivo:
+        # Sin las cinco referencias la clasificación automática confunde el fondo
+        # blanco con ROJO: en ese caso los colores no disparan acciones
+        if not self.robotActivo or not self.clasificacionPorReferencias():
             return
         color = self.colorDetectado
 

@@ -310,6 +310,7 @@ Con el carrito en marcha, cuando el sensor de color (sección 6) detecta **ROJO*
 
 **Cuándo se dispara una acción** (`procesarColorAccion()`, con cada trama `C`, es decir, cada 100 ms):
 
+- Solo con la clasificación por referencias activa (las cinco guardadas, sección 6.1).
 - Solo con el robot en marcha, y no durante un giro de bifurcación ni durante otra acción. Si al terminar el giro o la acción el carrito sigue sobre el color, se dispara entonces.
 - Cada marca dispara **una sola vez**: después de disparar, ese color queda bloqueado hasta que pasan `COLOR_REARME` (0,5 s) sin verlo. Así el carrito no repite la acción mientras está parado encima de la marca o si la lectura parpadea al cruzarla.
 - Tras **RETROCEDER**, el carrito vuelve hacia delante y pasa otra vez por la marca que provocó el retroceso. Esa pasada se ignora (`colorIgnorarUnaVez`) para no entrar en un bucle de retrocesos. La siguiente marca de ese color sí dispara.
@@ -361,9 +362,25 @@ Desde el dashboard se guarda una lectura de referencia de cinco superficies de l
 distancia = PESO_TONO · (ΔR² + ΔG² + ΔB²)  +  Δbrillo²      (PESO_TONO = 10)
 ```
 
-El tono pesa más para que los bordes entre línea y fondo (grises, con el mismo tono que el fondo) se clasifiquen como fondo o línea y no como un color. Una lectura con CLEAR > 9800 sigue saliendo `SATURADO (BAJAR LED)`.
+El tono pesa más para que los bordes entre línea y fondo (grises, con el mismo tono que el fondo) se clasifiquen como fondo o línea y no como un color.
 
-**Sin las cinco referencias** se usa `identificarColor()` con los umbrales fijos de la tabla anterior. El dashboard indica cuáles faltan.
+Con pocas cuentas, como sobre la línea negra (R 33, G 22, B 18), el tono es casi puro ruido. Por eso su peso baja en proporción al brillo cuando la lectura es más oscura que el color de referencia más oscuro, y en ese caso decide sobre todo el brillo. Esto evita que el ruido sobre la línea se lea como VERDE.
+
+Una lectura con CLEAR > 9800 sigue saliendo `SATURADO (BAJAR LED)`.
+
+**Referencias iniciales.** Si `config.json` no tiene referencias, se usan las medidas en la pista con el LED del TCS a 255:
+
+| Referencia | R | G | B | CLEAR |
+|---|---|---|---|---|
+| `FONDO` (blanco) | 343 | 218 | 168 | 727 |
+| `LINEA` (negro) | 33 | 22 | 18 | 60 |
+| `ROJO` | 280 | 52 | 55 | 353 |
+| `VERDE` | 60 | 85 | 45 | 184 |
+| `AZUL` | 55 | 81 | 92 | 213 |
+
+Con estos valores, la simulación con ruido de ±10 % y ±4 cuentas no tuvo ningún fallo en 10 000 lecturas, y ningún borde entre dos superficies dio un color que no fuera una de las dos (como mucho, NEGRO, que no dispara nada).
+
+**Sin las cinco referencias** se usa `identificarColor()` con los umbrales fijos de la tabla anterior, y los colores **no disparan acciones** (sección 5.6), porque esa clasificación confunde el fondo blanco con ROJO. El dashboard indica cuáles faltan y lo avisa en el panel de acciones.
 
 **Al cambiar el brillo del LED del TCS** (`bTCS`) las referencias se borran solas, porque se tomaron con otra luz. Guardar ajustes sin cambiar ese brillo no las borra. También se pueden borrar con **BORRAR REFERENCIAS**. Si cambias de pista o de altura del sensor, vuelve a guardarlas.
 
@@ -438,8 +455,8 @@ Valores por defecto (primer arranque o archivo borrado), los mismos que tenía l
 | `giros` | false |
 | `umbral` | 2000 |
 | `bNeo` | 255 |
-| `bTCS` | 180 |
-| `coloresRef` | `{}` (sin referencias: clasificación automática) |
+| `bTCS` | 255 (antes 180; 255 es el brillo con el que se midieron las referencias iniciales) |
+| `coloresRef` | Las lecturas de la pista de la sección 6.1 |
 
 Los parámetros que había guardados en la NVS del ESP32 **no se migran solos**. Si tenías un ajuste fino, cópialo desde el dashboard antiguo antes de reprogramar el ESP32, o escríbelo en el dashboard nuevo.
 
