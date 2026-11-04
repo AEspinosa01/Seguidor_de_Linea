@@ -64,7 +64,7 @@ unsigned long ultimoTiempoPID = 0;
 const unsigned long INTERVALO_PID = 10;
 
 unsigned long ultimoTiempoRGB = 0;
-const unsigned long INTERVALO_RGB = 100;
+unsigned long INTERVALO_RGB = 100; // ms entre lecturas de color; la Pi lo ajusta con I,<ms>
 
 unsigned long ultimoTiempoInfo = 0;
 const unsigned long INTERVALO_INFO = 1000;
@@ -350,6 +350,13 @@ void procesarComando(char* linea) {
       if (sscanf(linea, "L,%d", &a) == 1) {
         brilloLED_TCS = constrain(a, 0, PWM_MAXIMO);
         analogWrite(PIN_TCS_LED, brilloLED_TCS);
+        return;
+      }
+      break;
+
+    case 'I': // I,<ms>: intervalo entre lecturas de color
+      if (sscanf(linea, "I,%d", &a) == 1) {
+        INTERVALO_RGB = constrain(a, 20, 500);
         return;
       }
       break;

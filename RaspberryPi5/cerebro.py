@@ -101,7 +101,8 @@ PARAMETROS_POR_DEFECTO = {
     "bTCS": 255,
     "coloresRef": {},  # Se guardan desde el dashboard; sin ellas los colores no disparan acciones
     "margenColor": 20,   # % de desvío máximo de cada canal respecto a la referencia del color
-    "confirmColor": 2,   # Lecturas seguidas (100 ms cada una) del mismo color para disparar su acción
+    "confirmColor": 2,   # Lecturas seguidas del mismo color para disparar su acción
+    "intervaloColor": 100,  # ms entre lecturas del sensor de color (menos = detecta antes)
     "colores": True,     # Lectura de colores activada: los colores disparan sus acciones
 }
 
@@ -229,6 +230,7 @@ class Cerebro:
         self.ultimasLecturasRGB = deque(maxlen=MUESTRAS_REFERENCIA)
         self.margenColor = 20
         self.confirmColor = 2
+        self.intervaloColor = 100
         self.coloresHabilitados = True  # Desactivada: el sensor se sigue leyendo pero no dispara acciones
         self.colorMasParecido = None  # Diagnóstico: color de acción más cercano a la última lectura
         self.desvioColor = None       # y su desvío máximo en % (el canal que más se aleja)
@@ -291,6 +293,7 @@ class Cerebro:
         self.brilloLED_TCS = leer("bTCS", int)
         self.margenColor = leer("margenColor", int)
         self.confirmColor = leer("confirmColor", int)
+        self.intervaloColor = constrain(leer("intervaloColor", int), 20, 500)
         self.coloresHabilitados = leer("colores", bool)
 
         # Referencias de color: solo se aceptan claves conocidas con cuatro valores enteros,
@@ -328,6 +331,7 @@ class Cerebro:
             "versionReferencias": VERSION_REFERENCIAS,
             "margenColor": self.margenColor,
             "confirmColor": self.confirmColor,
+            "intervaloColor": self.intervaloColor,
             "colores": self.coloresHabilitados,
         }
         # Escritura atómica: un corte de corriente no deja el archivo a medias
@@ -357,6 +361,7 @@ class Cerebro:
     def enviarConfiguracionESP(self):
         self.encolar(f"F,{self.frecuenciaPWM}")
         self.encolar(f"L,{self.brilloLED_TCS}")
+        self.encolar(f"I,{self.intervaloColor}")
         self.actualizarLEDEstado()
 
     def detenerRobot(self):
@@ -812,6 +817,7 @@ class Cerebro:
                 "clasificacionPorReferencias": self.clasificacionPorReferencias(),
                 "margenColor": self.margenColor,
                 "confirmColor": self.confirmColor,
+                "intervaloColor": self.intervaloColor,
                 "colores": self.coloresHabilitados,
                 "colorMasParecido": self.colorMasParecido,
                 "desvioColor": self.desvioColor,
@@ -920,6 +926,10 @@ class Cerebro:
                 huboCambioParametros = True
             if "confirmColor" in args:
                 self.confirmColor = constrain(aEntero(args["confirmColor"]), 1, 5)
+                huboCambioParametros = True
+            if "intervaloColor" in args:
+                self.intervaloColor = constrain(aEntero(args["intervaloColor"]), 20, 500)
+                self.encolar(f"I,{self.intervaloColor}")
                 huboCambioParametros = True
 
             # Referencias de color: solo con el robot detenido
