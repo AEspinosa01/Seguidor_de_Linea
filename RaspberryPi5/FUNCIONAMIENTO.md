@@ -298,8 +298,8 @@ Con el carrito en marcha, cuando el sensor de color (sección 6) detecta **ROJO*
 | Acción (clave) | Qué hace |
 |---|---|
 | `PERFIL` | Cambia entre el perfil normal y el rápido (sección 5.2.1) y sigue la línea sin parar |
-| `DETENER` | Para los motores 5 s (`ACCION_PAUSA`) y luego sigue la línea |
-| `RETROCEDER` | Va marcha atrás en línea recta 3 s (`ACCION_RETROCESO`) a la velocidad base del perfil activo, con el balance aplicado, y luego sigue la línea |
+| `DETENER` | Para los motores 10 s (`ACCION_PAUSA`) y luego sigue la línea |
+| `RETROCEDER` | Va marcha atrás 3 s (`ACCION_RETROCESO`) **siguiendo la línea con el mismo PID**: como el arreglo IR está ~15 cm delante del eje motriz, la corrección gira en el mismo sentido que hacia delante (`vIzq = -base + corr`, `vDer = -base - corr`). Usa `velReversa` (0 = base del perfil activo) y `gananciaReversa`, con el balance aplicado, y luego sigue la línea |
 
 **Asignación antes de cada intento.** El flujo de arranque es **CALIBRAR → INICIAR → elegir acciones → ARRANCAR**:
 
@@ -314,7 +314,7 @@ Con el carrito en marcha, cuando el sensor de color (sección 6) detecta **ROJO*
 - Solo con la clasificación por referencias activa (las cinco guardadas, sección 6.1).
 - Solo si la lectura está dentro del margen de su color y se repite en `confirmColor` lecturas seguidas (sección 6.1).
 - Solo con el robot en marcha, y no durante un giro de bifurcación ni durante otra acción. Si al terminar el giro o la acción el carrito sigue sobre el color, se dispara entonces.
-- Cada marca dispara **una sola vez**: después de disparar, ese color queda bloqueado hasta que pasan `COLOR_REARME` (0,5 s) sin verlo. Así el carrito no repite la acción mientras está parado encima de la marca o si la lectura parpadea al cruzarla.
+- Cada marca dispara **una sola vez**: después de disparar, ese color queda bloqueado hasta que pasan `COLOR_REARME` (0,5 s) sin verlo. Así el carrito no repite la acción mientras está parado encima de la marca o si la lectura parpadea al cruzarla. El bloqueo no se libera mientras dura la acción, y el conteo de `COLOR_REARME` se reinicia cuando la acción termina.
 - Tras **RETROCEDER**, el carrito vuelve hacia delante y pasa otra vez por la marca que provocó el retroceso. Esa pasada se ignora (`colorIgnorarUnaVez`) para no entrar en un bucle de retrocesos. La siguiente marca de ese color sí dispara.
 
 **Perfil cambiado por color.** La acción `PERFIL` no modifica el perfil elegido en el dashboard ni `config.json`: invierte el perfil solo durante esa carrera (`perfilCambiadoPorColor`, que lee `perfilActivoRapido()`). Al parar, el carrito vuelve al perfil elegido. Durante la carrera, el botón PERFIL muestra el perfil en uso (`→ POR COLOR: …`).
@@ -323,7 +323,7 @@ Con el carrito en marcha, cuando el sensor de color (sección 6) detecta **ROJO*
 
 Al terminar DETENER o RETROCEDER, el PID se reanuda con el error y la integral a cero, como tras un giro. Durante la acción no se actualiza la memoria de bifurcaciones ni se detectan intersecciones.
 
-Durante la acción, el estado del dashboard muestra **DETENIDO POR COLOR (5 s)** o **RETROCEDIENDO POR COLOR (3 s)**, y el recuadro de acciones muestra la asignación de la carrera y la última acción ejecutada. Las constantes `ACCION_*` y `COLOR_REARME` están al principio de `cerebro.py`.
+Durante la acción, el estado del dashboard muestra **DETENIDO POR COLOR (10 s)** o **RETROCEDIENDO POR COLOR (3 s)**, y el recuadro de acciones muestra la asignación de la carrera y la última acción ejecutada. Las constantes `ACCION_*` y `COLOR_REARME` están al principio de `cerebro.py`.
 
 ---
 
@@ -443,6 +443,10 @@ Parámetros de `/actualizar` (los mismos que antes):
 | `colores` (0/1) | Activa o desactiva la lectura de colores (las acciones por color). Desactivada, `activo=1` no exige `accionRojo` / `accionVerde` / `accionAzul` | Sí |
 | `margenColor` | Desvío máximo (± %) de cada canal respecto a la referencia para aceptar un color de acción (1–100) | Sí |
 | `confirmColor` | Lecturas seguidas del mismo color para disparar su acción (1–5) | Sí |
+| `intervaloColor` | Milisegundos entre lecturas del sensor de color (20–500); se envía al ESP32 con `I,<ms>` | Sí |
+| `velReversa` | PWM base al retroceder (0–255; 0 = la base del perfil activo) | Sí |
+| `gananciaReversa` | Multiplicador de la corrección del PID en reversa (0,1–3,0) | Sí |
+| `frenoCurva` | Perfil rápido: PWM que se resta a la base por cada unidad de \|error\| (0–100; 0 = desactivado). No baja de la base del perfil normal | Sí |
 | `guardarColor` | Guarda la lectura actual (promedio de 0,5 s) como referencia: `FONDO`, `LINEA`, `ROJO`, `VERDE` o `AZUL`. Solo con el robot detenido | Sí |
 | `borrarColores` (1) | Borra las referencias de color. Solo con el robot detenido | Sí |
 | `accionRojo`, `accionVerde`, `accionAzul` | Acción de cada color para la carrera que arranca: `PERFIL`, `DETENER` o `RETROCEDER`. Solo se leen junto con `activo=1` | No |
@@ -490,6 +494,10 @@ Valores por defecto (primer arranque o archivo borrado), los mismos que tenía l
 | `colores` | true (lectura de colores activada) |
 | `margenColor` | 20 (%) |
 | `confirmColor` | 2 (lecturas) |
+| `intervaloColor` | 100 (ms) |
+| `velReversa` | 0 (= base del perfil) |
+| `gananciaReversa` | 1,0 |
+| `frenoCurva` | 0 (desactivado) |
 
 Los parámetros que había guardados en la NVS del ESP32 **no se migran solos**. Si tenías un ajuste fino, cópialo desde el dashboard antiguo antes de reprogramar el ESP32, o escríbelo en el dashboard nuevo.
 

@@ -38,3 +38,19 @@ d = cb.Cerebro(ruta)
 assert (d.perfilRapido, d.velocidadBaseRapida, d.velocidadMaxRapida, d.velocidadBase) == (True, 210, 255, 150)
 e = d.estado(); assert e["rapido"] and e["vBaseRapida"] == 210 and e["vMaxRapida"] == 255
 print("Perfiles OK")
+
+# frenoCurva: en perfil rápido la base baja con |error| y nunca por debajo de la base del perfil normal
+import os, tempfile
+c = cb.Cerebro(os.path.join(tempfile.mkdtemp(), "config.json"))
+c.esp32Detectado = True; c.ultimaTramaSensores = 0.0; c.robotActivo = True
+c.velocidadBase, c.velocidadMax, c.velocidadBaseRapida, c.velocidadMaxRapida = 150, 200, 220, 255
+c.Kp = c.Ki = c.Kd = 0.0; c.perfilRapido = True
+CURVA = "S,0,0,0,0,1,0,0"   # error = 2
+assert c.interpretarTrama("S,0,0,0,1,0,0,0", 1.0) == (220, 220)
+c.frenoCurva = 20
+assert c.interpretarTrama(CURVA, 1.1) == (180, 180)     # 220 - 20*2
+c.frenoCurva = 100
+assert c.interpretarTrama(CURVA, 1.2) == (150, 150)     # piso: base del perfil normal
+c.perfilRapido = False
+assert c.interpretarTrama(CURVA, 1.3) == (150, 150)     # perfil normal: sin freno
+print("FRENO EN CURVA OK")

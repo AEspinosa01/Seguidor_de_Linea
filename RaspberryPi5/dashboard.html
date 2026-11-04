@@ -167,6 +167,9 @@
     <div class="input-group"><label>Margen de color (± % por canal):</label><input type="number" id="margenColor" min="1" max="100"></div>
     <div class="input-group"><label>Lecturas seguidas para confirmar (1-5):</label><input type="number" id="confirmColor" min="1" max="5"></div>
     <div class="input-group"><label>Intervalo de lectura de color (ms, 20-500):</label><input type="number" id="intervaloColor" min="20" max="500"></div>
+    <div class="input-group"><label>Velocidad en reversa (PWM, 0 = la base del perfil):</label><input type="number" id="velReversa" min="0" max="255"></div>
+    <div class="input-group"><label>Ganancia del PID en reversa (0.1-3.0):</label><input type="number" id="gananciaReversa" min="0.1" max="3" step="0.1"></div>
+    <div class="input-group"><label>Freno en curvas, perfil rápido (PWM por unidad de error, 0 = off):</label><input type="number" id="frenoCurva" min="0" max="100"></div>
     <button class="btn btn-save" onclick="guardarParametros()">Guardar Ajustes en la Raspberry Pi</button>
   </div>
 
@@ -179,7 +182,7 @@
     // Mismas claves que ACCIONES_COLOR en cerebro.py
     const ACCIONES = {
       "PERFIL": "Cambiar perfil normal/rápido",
-      "DETENER": "Detenerse 5 s",
+      "DETENER": "Detenerse 10 s",
       "RETROCEDER": "Retroceder 3 s",
     };
     const SELECTORES_ACCION = ['accionRojo', 'accionVerde', 'accionAzul'];
@@ -326,7 +329,7 @@
             badge.innerText = "ESTADO: CALIBRANDO SENSORES";
             badge.className = "status status-calibrando";
           } else if (data.activo && data.accionEnCurso === "DETENER") {
-            badge.innerText = "ESTADO: DETENIDO POR COLOR (5 s)";
+            badge.innerText = "ESTADO: DETENIDO POR COLOR (10 s)";
             badge.className = "status status-accion";
           } else if (data.activo && data.accionEnCurso === "RETROCEDER") {
             badge.innerText = "ESTADO: RETROCEDIENDO POR COLOR (3 s)";
@@ -381,6 +384,9 @@
             document.getElementById('margenColor').value = data.margenColor;
             document.getElementById('confirmColor').value = data.confirmColor;
             document.getElementById('intervaloColor').value = data.intervaloColor;
+            document.getElementById('velReversa').value = data.velReversa;
+            document.getElementById('gananciaReversa').value = data.gananciaReversa;
+            document.getElementById('frenoCurva').value = data.frenoCurva;
             cargadoInicial = true;
           }
         })
@@ -486,8 +492,11 @@
       let margenColor = document.getElementById('margenColor').value;
       let confirmColor = document.getElementById('confirmColor').value;
       let intervaloColor = document.getElementById('intervaloColor').value;
+      let velReversa = document.getElementById('velReversa').value;
+      let gananciaReversa = document.getElementById('gananciaReversa').value;
+      let frenoCurva = document.getElementById('frenoCurva').value;
 
-      fetch(`/actualizar?kp=${kp}&ki=${ki}&kd=${kd}&vBase=${vBase}&vMax=${vMax}&vBaseRapida=${vBaseRapida}&vMaxRapida=${vMaxRapida}&balance=${balance}&fPwm=${fPwm}&umbral=${umbral}&bNeo=${bNeo}&bTCS=${bTCS}&margenColor=${margenColor}&confirmColor=${confirmColor}&intervaloColor=${intervaloColor}`, { method: 'POST' })
+      fetch(`/actualizar?kp=${kp}&ki=${ki}&kd=${kd}&vBase=${vBase}&vMax=${vMax}&vBaseRapida=${vBaseRapida}&vMaxRapida=${vMaxRapida}&balance=${balance}&fPwm=${fPwm}&umbral=${umbral}&bNeo=${bNeo}&bTCS=${bTCS}&margenColor=${margenColor}&confirmColor=${confirmColor}&intervaloColor=${intervaloColor}&velReversa=${velReversa}&gananciaReversa=${gananciaReversa}&frenoCurva=${frenoCurva}`, { method: 'POST' })
         .then(() => alert('Parámetros guardados permanentemente en la Raspberry Pi (config.json)'));
     }
 
