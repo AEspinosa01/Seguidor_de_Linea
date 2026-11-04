@@ -1,0 +1,10 @@
+// Permite al servicio del seguidor (usuario "pi") gestionar el Wi-Fi con nmcli
+// sin ser root: conectar, crear el hotspot y borrar redes guardadas.
+// Cambia "pi" por tu usuario (el mismo que en seguidor.service).
+// Instalación: sudo cp 50-seguidor-wifi.rules /etc/polkit-1/rules.d/
+// Ver FUNCIONAMIENTO.md, sección 14.
+polkit.addRule(function(action, subject) {
+    if (action.id.indexOf("org.freedesktop.NetworkManager.") == 0 && subject.user == "pi") {
+        return polkit.Result.YES;
+    }
+});

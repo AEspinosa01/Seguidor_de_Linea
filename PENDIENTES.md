@@ -11,6 +11,7 @@ Estado del proyecto al cierre de la sesión del 04/11/2026 (versión Raspberry P
 | Pausa por color | ✅ Pasó de 5 s a 10 s, como pide el enunciado |
 | Giro de calibración | ❌ No completa el giro: a PWM 180 el carrito patina |
 | Sensores exteriores (polaridad) | ✅ Correctos tal como están: marca = lectura por **encima** del umbral. No tocar |
+| Wi-Fi: redes conocidas + hotspot | 🔧 Implementado y probado en simulación (`prueba_wifi.py`); falta probarlo en la Pi (sección 5) |
 
 ---
 
@@ -91,6 +92,20 @@ Con la última versión publicada, la memoria de bifurcaciones funciona bien: un
 
 ---
 
+## 5. Wi-Fi: probar en la Pi
+
+Implementado el 04/11/2026 (`wifi.py`, `FUNCIONAMIENTO.md` sección 14). Solo se probó en simulación con un `nmcli` falso. En la Pi:
+1. Instalar la regla polkit y el `seguidor.service` nuevo (README, Parte 7, pasos 2 y 3) y copiar `wifi.py`.
+2. **Con red conocida**: arrancar y comprobar que la tarjeta Wi-Fi dice *Conectado a …* y que no aparece `Seguidor-Config`.
+3. **Sin red conocida** (apagar el router u olvidar la red): a los ~45 s debe aparecer `Seguidor-Config`; con el móvil, abrir `http://10.42.0.1/` y comprobar que el carrito calibra y corre.
+4. **Conectar** desde el hotspot con una contraseña errónea (debe volver el hotspot con el error) y con la correcta (debe quedar conectada y, tras `sudo reboot`, volver sola a esa red).
+5. Con el carrito en marcha, los botones Wi-Fi deben estar deshabilitados.
+6. Comprobar si la radio puede escanear con el hotspot arriba (**Actualizar lista**). Si no puede, la lista es la del arranque: es lo esperado.
+
+Si algo falla, el log está en `journalctl -u seguidor -n 50` (líneas `-> Wi-Fi:` y `! Wi-Fi:`).
+
+---
+
 ## Cómo comprobar cambios sin el carrito
 
 Las pruebas de simulación están en [`RaspberryPi5/pruebas/`](RaspberryPi5/pruebas/). Simulan las tramas del ESP32 y no necesitan hardware ni `pyserial`:
@@ -108,6 +123,7 @@ python RaspberryPi5/pruebas/ejecutar_pruebas.py
 | `prueba_referencias.py` | Clasificación por referencias y su guardado |
 | `prueba_margen.py` | Margen de error y confirmación de los colores |
 | `prueba_interruptor.py` | Botón de lectura de colores |
+| `prueba_wifi.py` | Wi-Fi: hotspot sin red conocida, conectar (bien y con clave errónea), reintentos, bloqueo con el carrito en marcha |
 
 En `RaspberryPi5/pruebas/analisis/` hay dos análisis que se ejecutan a mano y miden el comportamiento del clasificador ante el ruido:
 - `analisis_ruido.py`: con las lecturas reales tomadas a 4x;

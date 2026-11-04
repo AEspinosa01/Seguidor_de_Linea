@@ -25,6 +25,7 @@ Las dos placas se comunican por **UART a 460800 baudios** con un protocolo de te
 - **Sensor de color TCS34725**: clasificación en rojo, verde, azul, negro, blanco o saturado.
 - **Acciones por color**: al detectar rojo, verde o azul, el carrito cambia de perfil de velocidad, se detiene 10 s o retrocede 3 s en línea recta (siempre a la velocidad del perfil normal). La acción de cada color se elige en el dashboard antes de cada intento.
 - **Dashboard web** en la Pi: sensores en vivo, estado del enlace, diagnóstico y ajuste de todos los parámetros.
+- **Wi-Fi sin depender de una sola red**: al arrancar, la Pi se conecta a cualquier red que ya conozca; si no hay ninguna, crea su propio hotspot **`Seguidor-Config`** con el dashboard completo en `http://10.42.0.1/`, desde donde se puede correr igual o conectar la Pi a otra red.
 - **Parámetros persistentes** en `config.json`, con escritura atómica.
 - **Doble failsafe**: el ESP32 para los motores si no recibe órdenes en 200 ms, y la Pi detiene el robot si no recibe sensores en 0,5 s o detecta un reinicio del ESP32.
 - **Arranque siempre detenido**: el robot nunca se mueve hasta pulsar ARRANCAR (tras calibrar, pulsar INICIAR y asignar las acciones de color).
@@ -42,8 +43,10 @@ Las dos placas se comunican por **UART a 460800 baudios** con un protocolo de te
 │   └── ESP32_S3_Esclavo.ino      Firmware del ESP32: sensores, actuadores y failsafe
 └── RaspberryPi5/
     ├── cerebro.py                Control PID, giros, color, enlace serie y servidor web
+    ├── wifi.py                   Wi-Fi: redes conocidas y hotspot de configuración (nmcli)
     ├── dashboard.html            Panel web
     ├── seguidor.service          Servicio systemd para el arranque automático
+    ├── 50-seguidor-wifi.rules    Regla polkit: permite al servicio gestionar el Wi-Fi
     ├── FUNCIONAMIENTO.md         Documentación técnica detallada
     └── pruebas/                  Pruebas de simulación sin hardware (ejecutar_pruebas.py)
 ```
@@ -154,7 +157,7 @@ Sigue las partes en orden la primera vez. Para el uso diario basta con la [Parte
 Qué necesitas además del carrito:
 - Un PC con Windows, macOS o Linux y un cable USB-C **de datos** (algunos cables solo cargan).
 - Un lector de tarjetas microSD.
-- Una red Wi-Fi a la que se conecten tanto la Pi como el dispositivo (PC o móvil) desde el que abrirás el dashboard.
+- Una red Wi-Fi a la que se conecten tanto la Pi como el dispositivo (PC o móvil) desde el que abrirás el dashboard. Solo hace falta para la instalación: después, si la Pi no encuentra ninguna red conocida, crea su propio hotspot (Parte 8).
 
 ### Parte 1. Descargar el proyecto en el PC
 
@@ -284,7 +287,7 @@ El repositorio es **privado**, así que GitHub no acepta la contraseña de tu cu
    ```
    Cuando pregunte `Username`, escribe tu usuario de GitHub (`AEspinosa01`); en `Password`, pega el **token**. No se ve nada al escribir o pegar, es normal.
 
-Si `~/seguidor` ya existía, `cp -r` crea `~/seguidor/RaspberryPi5` dentro en vez de reemplazarla; copia entonces solo los archivos (`cerebro.py`, `dashboard.html`, `seguidor.service`).
+Si `~/seguidor` ya existía, `cp -r` crea `~/seguidor/RaspberryPi5` dentro en vez de reemplazarla; copia entonces solo los archivos (`cerebro.py`, `wifi.py`, `dashboard.html`, `seguidor.service`, `50-seguidor-wifi.rules`).
 
 **Opción B: copiar desde el PC con `scp`** (en una terminal **del PC**, dentro de la carpeta del proyecto)
 ```
@@ -297,7 +300,7 @@ Esto crea `~/seguidor/` en la Pi con todo el contenido de `RaspberryPi5/`. Hazlo
 Comprueba en la Pi:
 ```
 ls ~/seguidor
-# cerebro.py  dashboard.html  FUNCIONAMIENTO.md  seguidor.service
+# 50-seguidor-wifi.rules  cerebro.py  dashboard.html  FUNCIONAMIENTO.md  pruebas  seguidor.service  wifi.py
 ```
 
 ### Parte 5. Cablear el enlace y la alimentación
@@ -347,18 +350,25 @@ Así el cerebro arranca solo cada vez que se enciende la Pi, en el puerto 80.
    grep -E "User=|seguidor" ~/seguidor/seguidor.service
    ```
    Comprueba que `User=`, `WorkingDirectory=` y `ExecStart=` muestran tu usuario.
-2. Instálalo y actívalo:
+2. Da permiso al servicio para gestionar el Wi-Fi (conectar a redes nuevas y crear el hotspot). La regla trae el usuario `pi`; ajústala y cópiala:
+   ```
+   sed -i "s/subject.user == \"pi\"/subject.user == \"$USER\"/" ~/seguidor/50-seguidor-wifi.rules
+   sudo cp ~/seguidor/50-seguidor-wifi.rules /etc/polkit-1/rules.d/
+   nmcli device wifi list             # debe listar redes sin pedir sudo
+   ```
+   Comprueba también que el país Wi-Fi está configurado (`sudo raspi-config` → *Localisation Options* → *WLAN Country*); sin él la Pi no puede crear el hotspot.
+3. Instala el servicio y actívalo:
    ```
    sudo cp ~/seguidor/seguidor.service /etc/systemd/system/
    sudo systemctl daemon-reload
    sudo systemctl enable --now seguidor
    ```
-3. Comprueba que está en marcha:
+4. Comprueba que está en marcha:
    ```
    systemctl status seguidor          # debe decir "active (running)"
    journalctl -u seguidor -n 20       # últimas líneas del log, con la URL del dashboard
    ```
-4. Prueba un reinicio completo (`sudo reboot`): al volver, el NeoPixel debe pasar a rojo sin que hagas nada.
+5. Prueba un reinicio completo (`sudo reboot`): al volver, el NeoPixel debe pasar a rojo sin que hagas nada.
 
 A partir de aquí el servicio usa el puerto serie. Si alguna vez quieres volver a probar a mano (Parte 6), detenlo antes con `sudo systemctl stop seguidor`, y vuelve a arrancarlo después con `sudo systemctl start seguidor`.
 
@@ -366,6 +376,7 @@ A partir de aquí el servicio usa el puerto serie. Si alguna vez quieres volver 
 
 1. Conecta el PC o el móvil **a la misma red Wi-Fi** que la Pi.
 2. Abre `http://seguidor.local/`. Si no carga, usa la IP: la ves con `hostname -I` en la Pi o en el log (`journalctl -u seguidor -n 20`).
+   **Si la Pi no encuentra ninguna red conocida** (por ejemplo, en otro edificio), a los ~45 s de encender crea su propia red Wi-Fi **`Seguidor-Config`** (contraseña por defecto `seguidor2026`; cámbiala en `config.json`, ver [FUNCIONAMIENTO.md, sección 14](RaspberryPi5/FUNCIONAMIENTO.md#14-wi-fi-redes-conocidas-y-hotspot-de-configuración)). Conecta el móvil a esa red y abre **`http://10.42.0.1/`**: el dashboard funciona completo, así que puedes correr sin router. Para conectar la Pi a una red nueva, usa la tarjeta **Wi-Fi de la Raspberry Pi** al final de la página: elige la red, escribe la contraseña y pulsa **CONECTAR**. La red queda guardada y en adelante la Pi se conecta sola. Los cambios de red solo se permiten con el carrito detenido.
 3. En la parte superior verás:
    - **Enlace ESP32**: debe decir **CONECTADO**.
    - **Uptime** del ESP32 y de la Pi, que van subiendo.
@@ -448,7 +459,7 @@ Los valores guardados quedan en `~/seguidor/config.json` y se conservan entre re
 
 1. **Encender**: conecta la batería / enciende el carrito. El NeoPixel se pone **naranja** (el ESP32 espera a la Pi).
 2. **Esperar a la Pi**: en 30–60 s la Pi arranca, el servicio toma el control y el NeoPixel pasa a **rojo** (conectado, detenido).
-3. **Abrir el dashboard** en `http://seguidor.local/` y comprobar **Enlace ESP32: CONECTADO**.
+3. **Abrir el dashboard** en `http://seguidor.local/` y comprobar **Enlace ESP32: CONECTADO**. Si la Pi no encontró ninguna red conocida, conéctate a su red **`Seguidor-Config`** y abre `http://10.42.0.1/` (Parte 8).
 4. **Colocar el carrito** sobre la línea, con el sensor central encima.
 5. **Revisar** que **BIFURCACIONES** y **LECTURA DE COLORES** están como quieres para esta pista (con la lectura de colores desactivada, los colores no hacen nada y no hay que asignar acciones) y elegir el perfil con el botón **PERFIL** (NORMAL o RÁPIDO; el botón muestra la base y la máxima del perfil activo).
 6. **CALIBRAR**: el NeoPixel se pone **azul**, el carrito gira a ambos lados y vuelve. Espera a que la calibración diga **OK (lista para INICIAR)** (Parte 9.2).
@@ -485,16 +496,18 @@ Comportamientos de seguridad que conviene conocer:
 **Raspberry Pi** (en la sesión SSH), si usaste la opción A (usa el token guardado; si el token caducó, genera otro y vuelve a introducirlo cuando `git pull` lo pida):
 ```
 cd ~/Seguidor_de_Linea && git pull
-cp RaspberryPi5/cerebro.py RaspberryPi5/dashboard.html ~/seguidor/
+cp RaspberryPi5/cerebro.py RaspberryPi5/wifi.py RaspberryPi5/dashboard.html ~/seguidor/
 sudo systemctl restart seguidor
 ```
 Si usaste la opción B, copia desde el PC solo los archivos cambiados:
 ```
-scp RaspberryPi5/cerebro.py RaspberryPi5/dashboard.html <usuario>@seguidor.local:seguidor/
+scp RaspberryPi5/cerebro.py RaspberryPi5/wifi.py RaspberryPi5/dashboard.html <usuario>@seguidor.local:seguidor/
 ```
 y luego, en la Pi, `sudo systemctl restart seguidor`.
 
-Copiar solo esos dos archivos conserva tu `config.json` (los ajustes) y el `seguidor.service` ya adaptado a tu usuario.
+Copiar solo esos archivos conserva tu `config.json` (los ajustes) y el `seguidor.service` ya adaptado a tu usuario.
+
+**Si vienes de una versión sin gestión de Wi-Fi** (sin `wifi.py`), haz además una vez la Parte 7, pasos 2 y 3: instala la regla polkit y vuelve a copiar `seguidor.service` (ajustando usuario y ruta, como en el paso 1) y ejecuta `sudo systemctl daemon-reload` antes de reiniciar el servicio. El ESP32 **no** hay que reprogramarlo.
 
 ### Solución de problemas
 
@@ -508,7 +521,10 @@ Copiar solo esos dos archivos conserva tu `config.json` (los ajustes) y el `segu
 | `PermissionError` con el puerto 80 al probar a mano | Usa `--puerto 8080` en la prueba manual; el servicio sí tiene permiso para el 80. |
 | Enlace **SIN CONEXIÓN** y NeoPixel naranja | TX y RX sin cruzar, GND sin conectar, cable suelto o consola serie activa (Parte 3.4). Mira el log: `journalctl -u seguidor -f`. |
 | Las tramas erróneas suben sin parar | Ruido o mal contacto en el enlace: cables más cortos, lejos de los motores, GND común firme. |
-| El dashboard no carga | Mismo Wi-Fi que la Pi; `systemctl status seguidor` debe decir *active (running)*. |
+| El dashboard no carga | Mismo Wi-Fi que la Pi; `systemctl status seguidor` debe decir *active (running)*. Si la Pi no tiene red conocida, conéctate a `Seguidor-Config` y abre `http://10.42.0.1/`. |
+| No aparece la red `Seguidor-Config` | Espera ~45 s tras encender. Mira `journalctl -u seguidor -n 30`: si dice *no se pudo levantar el hotspot*, falta el país Wi-Fi (`raspi-config`) o la regla polkit (Parte 7, paso 2). Si dice *nmcli no encontrado*, la Pi no usa NetworkManager (hace falta Bookworm). |
+| La tarjeta Wi-Fi no aparece en el dashboard | El cerebro corre con `--sin-wifi` o sin `nmcli`. |
+| **CONECTAR** a una red nueva falla siempre | Contraseña errónea (la Pi la descarta y vuelve al hotspot con el error en rojo) o red de 5 GHz/empresarial no compatible. Con el carrito en marcha los botones están deshabilitados: detenlo primero. |
 | **INICIAR** pide calibrar | Falta una calibración correcta (cada una vale para un solo intento). Pulsa **CALIBRAR** y espera al **OK**. |
 | **ARRANCAR** sigue deshabilitado | Falta elegir la acción de algún color en el panel. |
 | Al pulsar ARRANCAR dice que no arrancó | El enlace no está CONECTADO o la calibración se perdió (se canceló o se usó). Calibra de nuevo. |
@@ -545,6 +561,7 @@ La lista y los análisis de ruido están en [`PENDIENTES.md`](PENDIENTES.md#cóm
 | `--baudios` | `460800` | Velocidad del enlace (debe coincidir con `BAUDIOS_ENLACE` del ESP32) |
 | `--puerto` | `80` | Puerto del dashboard |
 | `--config` | `config.json` junto al script | Archivo de parámetros |
+| `--sin-wifi` | — | No gestionar el Wi-Fi: sin hotspot ni tarjeta Wi-Fi en el dashboard |
 
 El ESP32 también se puede compilar y subir con `arduino-cli`:
 ```
@@ -576,12 +593,15 @@ arduino-cli upload  --fqbn esp32:esp32:esp32s3 -p <COMx> ESP32_S3_Esclavo
 | `guardarColor` | `FONDO`, `LINEA`, `ROJO`, `VERDE`, `AZUL` | — | Guarda la lectura actual como referencia de esa superficie (solo detenido) |
 | `borrarColores` | 1 | — | Borra las referencias de color (solo detenido) |
 
+Parámetros del Wi-Fi (solo en `config.json`, no en el dashboard): `wifiHotspotSsid` (`Seguidor-Config`), `wifiHotspotClave` (`seguidor2026`, cámbiala), `wifiEsperaInicial` (45 s) y `wifiReintento` (120 s). Detalle en [FUNCIONAMIENTO.md, sección 14](RaspberryPi5/FUNCIONAMIENTO.md#14-wi-fi-redes-conocidas-y-hotspot-de-configuración).
+
 ### API HTTP
 
 | Ruta | Método | Descripción |
 |---|---|---|
 | `/` | GET | Dashboard |
 | `/estado` | GET | JSON con sensores, color, estado, parámetros y diagnóstico |
+| `/wifi/conectar`, `/wifi/reintentar`, `/wifi/olvidar`, `/wifi/escanear` | POST | Órdenes de Wi-Fi con los datos (`ssid`, `clave`) en el cuerpo, no en la URL. 409 con el carrito en marcha |
 | `/actualizar?param=valor&...` | POST | Cambia parámetros (query string). `activo=1/0` arranca o detiene el robot (arrancar exige una calibración correcta sin usar y `accionRojo`, `accionVerde` y `accionAzul` con `PERFIL`, `DETENER` o `RETROCEDER`) y `calibrar=1` inicia la calibración; ninguno de los dos se guarda |
 
 ### Protocolo serie

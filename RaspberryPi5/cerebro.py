@@ -20,6 +20,8 @@ from urllib.parse import parse_qs, urlsplit
 
 import serial
 
+import wifi
+
 DIRECTORIO = os.path.dirname(os.path.abspath(__file__))
 
 # --- ENLACE CON EL ESP32-S3 ---
@@ -105,6 +107,11 @@ PARAMETROS_POR_DEFECTO = {
     "intervaloColor": 100,  # ms entre lecturas del sensor de color (menos = detecta antes)
     "frenoCurva": 0,        # Perfil rápido: PWM que se resta a la base por cada unidad de |error|
     "colores": True,     # Lectura de colores activada: los colores disparan sus acciones
+    # Wi-Fi (solo se editan en config.json; ver FUNCIONAMIENTO.md, sección 14)
+    "wifiHotspotSsid": "Seguidor-Config",  # Red que crea la Pi si no encuentra ninguna conocida
+    "wifiHotspotClave": "seguidor2026",    # Contraseña WPA2 del hotspot (8-63 caracteres): cámbiala
+    "wifiEsperaInicial": 45,               # s esperando una red conocida al arrancar antes del hotspot
+    "wifiReintento": 120,                  # s entre reintentos de las redes conocidas con el hotspot arriba
 }
 
 
@@ -254,6 +261,9 @@ class Cerebro:
         self.tramasErroneas = 0   # Tramas malas que recibió la Pi
         self.comandosPendientes = []
 
+        # --- WI-FI ---
+        self.wifi = None  # GestorWifi (lo crea main(); None en las pruebas o con --sin-wifi)
+
         # Los valores de arriba no son los reales: cargarParametros() los reemplaza
         self.cargarParametros()
 
@@ -298,6 +308,13 @@ class Cerebro:
         self.intervaloColor = constrain(leer("intervaloColor", int), 20, 500)
         self.frenoCurva = constrain(leer("frenoCurva", int), 0, 100)
         self.coloresHabilitados = leer("colores", bool)
+        self.wifiHotspotSsid = str(leer("wifiHotspotSsid", str)).strip()[:32] or PARAMETROS_POR_DEFECTO["wifiHotspotSsid"]
+        self.wifiHotspotClave = leer("wifiHotspotClave", str)
+        if not 8 <= len(self.wifiHotspotClave) <= 63:
+            print("! wifiHotspotClave debe tener 8-63 caracteres; se usa la clave por defecto.")
+            self.wifiHotspotClave = PARAMETROS_POR_DEFECTO["wifiHotspotClave"]
+        self.wifiEsperaInicial = constrain(leer("wifiEsperaInicial", int), 10, 600)
+        self.wifiReintento = constrain(leer("wifiReintento", int), 30, 3600)
 
         # Referencias de color: solo se aceptan claves conocidas con cuatro valores enteros,
         # y solo si se tomaron con la configuración actual del sensor
@@ -337,6 +354,10 @@ class Cerebro:
             "intervaloColor": self.intervaloColor,
             "frenoCurva": self.frenoCurva,
             "colores": self.coloresHabilitados,
+            "wifiHotspotSsid": self.wifiHotspotSsid,
+            "wifiHotspotClave": self.wifiHotspotClave,
+            "wifiEsperaInicial": self.wifiEsperaInicial,
+            "wifiReintento": self.wifiReintento,
         }
         # Escritura atómica: un corte de corriente no deja el archivo a medias
         temporal = self.archivoConfig + ".tmp"
@@ -346,6 +367,35 @@ class Cerebro:
             os.replace(temporal, self.archivoConfig)
         except OSError as e:
             print(f"! No se pudo guardar {self.archivoConfig}: {e}")
+
+    def configWifi(self):
+        return {
+            "wifiHotspotSsid": self.wifiHotspotSsid,
+            "wifiHotspotClave": self.wifiHotspotClave,
+            "wifiEsperaInicial": self.wifiEsperaInicial,
+            "wifiReintento": self.wifiReintento,
+        }
+
+    # -----------------------------------------------------------------
+    # Wi-Fi: los cambios de red solo se permiten con el carrito detenido
+    # -----------------------------------------------------------------
+
+    def puedeCambiarRed(self):
+        # La llama el gestor Wi-Fi desde su hilo o desde un manejador HTTP, sin el lock tomado
+        with self.lock:
+            return not self.robotActivo and not self.calibrando
+
+    def wifiOcupado(self):
+        return self.wifi is not None and self.wifi.ocupado()
+
+    def estadoWifi(self):
+        if self.wifi is None:
+            datos = {"modo": "DESACTIVADO", "ssid": None, "ip": None, "redes": [],
+                     "guardadas": [], "probando": None, "ultimoError": None}
+        else:
+            datos = self.wifi.estado()
+        datos["bloqueado"] = self.robotActivo or self.calibrando
+        return datos
 
     # -----------------------------------------------------------------
     # Órdenes al ESP32
@@ -851,6 +901,7 @@ class Cerebro:
                 "tramasMalasPi": self.tramasErroneas,
                 "tramasMalasESP": self.erroresESP,
                 "uptimePi": int(time.monotonic() - self.inicio),
+                "wifi": self.estadoWifi(),
             }
 
     def actualizar(self, args):
@@ -866,8 +917,10 @@ class Cerebro:
                     if not self.coloresHabilitados:
                         acciones = {color: None for color in COLORES_ACCION}
                         accionesValidas = True
+                    # Mientras la Pi cambia de red el móvil pierde el dashboard (y el botón PARAR)
                     puedeArrancar = (self.enlaceListo() and self.calibracionValida
-                                     and not self.calibrando and accionesValidas)
+                                     and not self.calibrando and accionesValidas
+                                     and not self.wifiOcupado())
                     if puedeArrancar and not self.robotActivo:
                         # Arranque limpio: descarta el estado PID de la carrera anterior
                         self.error = 0
@@ -1084,8 +1137,17 @@ class ManejadorHTTP(BaseHTTPRequestHandler):
     def do_POST(self):
         partes = urlsplit(self.path)
         largo = int(self.headers.get("Content-Length") or 0)
-        if largo:
-            self.rfile.read(largo)
+        cuerpo = self.rfile.read(largo) if largo else b""
+        if partes.path.startswith("/wifi/"):
+            # La contraseña llega en el cuerpo, no en la URL, para que no quede en ningún log
+            if self.cerebro.wifi is None:
+                self.responder(503, "text/plain; charset=utf-8", "Wi-Fi desactivado".encode())
+                return
+            datos = {clave: valores[0] for clave, valores in
+                     parse_qs(cuerpo.decode("utf-8", "replace"), keep_blank_values=True).items()}
+            codigo, mensaje = self.cerebro.wifi.ordenar(partes.path[len("/wifi/"):], datos)
+            self.responder(codigo, "text/plain; charset=utf-8", mensaje.encode())
+            return
         if partes.path != "/actualizar":
             self.responder(404, "text/plain", b"No encontrado")
             return
@@ -1114,9 +1176,18 @@ def main():
     parser.add_argument("--baudios", type=int, default=BAUDIOS_ENLACE, help=f"Velocidad del enlace (por defecto {BAUDIOS_ENLACE})")
     parser.add_argument("--puerto", type=int, default=PUERTO_HTTP, help=f"Puerto del dashboard (por defecto {PUERTO_HTTP})")
     parser.add_argument("--config", default=ARCHIVO_CONFIG, help="Archivo de parámetros")
+    parser.add_argument("--sin-wifi", action="store_true",
+                        help="No gestionar el Wi-Fi (sin hotspot ni sección Wi-Fi en el dashboard)")
     opciones = parser.parse_args()
 
     cerebro = Cerebro(opciones.config)
+    if not opciones.sin_wifi:
+        gestor = wifi.GestorWifi(cerebro.configWifi(), cerebro.puedeCambiarRed)
+        if gestor.activo:
+            cerebro.wifi = gestor
+            threading.Thread(target=gestor.bucle, daemon=True).start()
+        else:
+            print("! nmcli no encontrado: la gestión del Wi-Fi queda desactivada.")
 
     with open(ARCHIVO_HTML, "rb") as f:
         ManejadorHTTP.html = f.read()

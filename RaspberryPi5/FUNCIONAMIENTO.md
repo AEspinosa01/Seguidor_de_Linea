@@ -106,7 +106,7 @@ El ESP32 ya no usa Wi-Fi ni guarda nada en flash: las credenciales Wi-Fi y la NV
    sudo apt install python3-serial
    sudo usermod -aG dialout $USER
    ```
-3. Copia la carpeta `RaspberryPi5/` a la Pi, por ejemplo a `~/seguidor/`.
+3. Copia la carpeta `RaspberryPi5/` a la Pi, por ejemplo a `~/seguidor/`, e instala la regla polkit del Wi-Fi (sección 14.3).
 4. Prueba manual (el puerto 80 necesita `sudo`; si no, usa otro puerto):
    ```
    python3 ~/seguidor/cerebro.py --puerto 8080
@@ -120,7 +120,7 @@ El ESP32 ya no usa Wi-Fi ni guarda nada en flash: las credenciales Wi-Fi y la NV
    journalctl -u seguidor -f      # ver el log
    ```
 
-Opciones de `cerebro.py`: `--serie` (por defecto `/dev/ttyAMA0`), `--baudios` (460800), `--puerto` (80) y `--config` (`config.json` junto al script).
+Opciones de `cerebro.py`: `--serie` (por defecto `/dev/ttyAMA0`), `--baudios` (460800), `--puerto` (80), `--config` (`config.json` junto al script) y `--sin-wifi` (no gestionar el Wi-Fi, sección 14).
 
 ---
 
@@ -427,6 +427,7 @@ Se abre en `http://<IP-de-la-Pi>/`. Es el mismo panel que antes; consulta el est
 - En la tarjeta del sensor de color: botones **FONDO**, **LÍNEA**, **ROJO**, **VERDE** y **AZUL** para guardar referencias, **BORRAR REFERENCIAS**, el modo de clasificación (por referencias o automática, con las que faltan) y los valores guardados (sección 6.1).
 - **INICIAR** abre el panel **Acción para cada color** con un desplegable por color y los botones **ARRANCAR** (se habilita con los tres colores asignados) y **CANCELAR**. Un recuadro muestra las acciones de la carrera y la última ejecutada, y el estado indica **DETENIDO POR COLOR** o **RETROCEDIENDO POR COLOR** (sección 5.6).
 - El banner rojo de reinicio se refiere al ESP32 (su uptime bajó).
+- Tarjeta **Wi-Fi de la Raspberry Pi**: estado de la red, conectar a una red nueva, reintentar las conocidas y olvidar redes (sección 14).
 
 ### 7.1 Endpoints HTTP
 
@@ -435,12 +436,13 @@ Se abre en `http://<IP-de-la-Pi>/`. Es el mismo panel que antes; consulta el est
 | `/` | GET | Página del dashboard (`dashboard.html`) |
 | `/estado` | GET | JSON con sensores, color, estado, parámetros y diagnóstico |
 | `/actualizar` | POST | Cambia parámetros pasados como query string |
+| `/wifi/conectar`, `/wifi/reintentar`, `/wifi/olvidar`, `/wifi/escanear` | POST | Órdenes de Wi-Fi, con los datos en el cuerpo (sección 14.5) |
 
 Parámetros de `/actualizar` (los mismos que antes):
 
 | Parámetro | Efecto | ¿Se guarda? |
 |---|---|---|
-| `activo` (0/1) | Arranca o detiene el robot y cambia el LED. Para arrancar (`1`) hacen falta el enlace, una calibración correcta pendiente de usar y los tres parámetros `accionRojo`, `accionVerde` y `accionAzul`. `0` también cancela una calibración o una acción de color en curso | No |
+| `activo` (0/1) | Arranca o detiene el robot y cambia el LED. Para arrancar (`1`) hacen falta el enlace, una calibración correcta pendiente de usar, que la Pi no esté cambiando de red (sección 14) y los tres parámetros `accionRojo`, `accionVerde` y `accionAzul`. `0` también cancela una calibración o una acción de color en curso | No |
 | `colores` (0/1) | Activa o desactiva la lectura de colores (las acciones por color). Desactivada, `activo=1` no exige `accionRojo` / `accionVerde` / `accionAzul` | Sí |
 | `margenColor` | Desvío máximo (± %) de cada canal respecto a la referencia para aceptar un color de acción (1–100) | Sí |
 | `confirmColor` | Lecturas seguidas del mismo color para disparar su acción (1–5) | Sí |
@@ -463,7 +465,7 @@ Parámetros de `/actualizar` (los mismos que antes):
 
 Los valores fuera de rango se recortan igual que antes: `umbral` 0–4095, `vBase`, `vMax`, `vBaseRapida` y `vMaxRapida` 0–255, `balance` -100 a 100, `fPwm` 100–40000 Hz y los brillos 0–255. Kp, Ki y Kd no tienen límite. Un texto no numérico cuenta como 0, como hacía `toInt()` / `toFloat()`.
 
-`/estado` devuelve los mismos campos que antes más `enlace`, `girando`, `tcs`, `tramasMalasPi`, `tramasMalasESP` y `uptimePi`, y los de la calibración: `calibrando`, `calibrado` (hay una calibración correcta sin usar), `resultadoCalib`, `calib` (`minIzq`, `maxIzq`, `minDer`, `maxDer`), `umbralIzq` y `umbralDer` (umbrales en uso); y los de las acciones por color: `acciones` (acción de cada color en la carrera), `accionEnCurso` (`DETENER`, `RETROCEDER` o `null`), `ultimaAccion` y `perfilActivoRapido` (perfil en uso, incluido el cambio por color); y `coloresRef` (referencias guardadas), `clasificacionPorReferencias`, `colores`, `margenColor`, `confirmColor`, `colorMasParecido` y `desvioColor` (desvío en % de la última lectura respecto a ese color). `uptime` y `causaRst` son los del ESP32.
+`/estado` devuelve los mismos campos que antes más `enlace`, `girando`, `tcs`, `tramasMalasPi`, `tramasMalasESP` y `uptimePi`, y los de la calibración: `calibrando`, `calibrado` (hay una calibración correcta sin usar), `resultadoCalib`, `calib` (`minIzq`, `maxIzq`, `minDer`, `maxDer`), `umbralIzq` y `umbralDer` (umbrales en uso); y los de las acciones por color: `acciones` (acción de cada color en la carrera), `accionEnCurso` (`DETENER`, `RETROCEDER` o `null`), `ultimaAccion` y `perfilActivoRapido` (perfil en uso, incluido el cambio por color); y `coloresRef` (referencias guardadas), `clasificacionPorReferencias`, `colores`, `margenColor`, `confirmColor`, `colorMasParecido` y `desvioColor` (desvío en % de la última lectura respecto a ese color). `uptime` y `causaRst` son los del ESP32. El campo `wifi` se describe en la sección 14.5.
 
 ---
 
@@ -549,7 +551,7 @@ Los parámetros que había guardados en la NVS del ESP32 **no se migran solos**.
 | Antes (solo ESP32) | Ahora (Pi 5 + ESP32) |
 |---|---|
 | El giro bloqueaba ~2,5 s: sin dashboard ni PARAR | El giro no bloquea: PARAR funciona siempre |
-| Wi-Fi y credenciales en el ESP32 | La red la gestiona la Pi; el ESP32 no usa Wi-Fi |
+| Wi-Fi y credenciales en el ESP32 | La red la gestiona la Pi (redes conocidas o hotspot `Seguidor-Config`, sección 14); el ESP32 no usa Wi-Fi |
 | Parámetros en NVS | Parámetros en `config.json` en la Pi |
 | `setup()` bloqueado hasta tener Wi-Fi | El ESP32 arranca sin red; la Pi reintenta el puerto serie sola |
 | Sin protección si algo se colgaba | Failsafe de 200 ms en el ESP32 y detención por pérdida de enlace en la Pi |
@@ -566,3 +568,74 @@ Los parámetros que había guardados en la NVS del ESP32 **no se migran solos**.
 - **El color se lee cada 100 ms**: a velocidad alta, una marca de color estrecha puede pasar entre dos lecturas y no detectarse. Si ocurre, haz las marcas más largas o baja `INTERVALO_RGB` en el ESP32 (no menos de unos 30 ms, por el tiempo de integración de 24 ms del TCS34725; requiere reprogramarlo).
 - **Retroceso en línea recta**: RETROCEDER no sigue la línea marcha atrás, así que en una curva el carrito puede salirse de ella.
 - **Intersecciones con bifurcaciones desactivadas**: las intersecciones simétricas dan error 0, así que el robot sigue recto.
+
+---
+
+## 14. Wi-Fi: redes conocidas y hotspot de configuración
+
+La red la gestiona NetworkManager (incluido en Raspberry Pi OS Bookworm). `wifi.py` (clase `GestorWifi`) la controla con `nmcli` desde un hilo propio de `cerebro.py`, así que no hay otro servicio que instalar. El ESP32 no se entera de nada de esto: el enlace UART no depende de la red.
+
+### 14.1 Comportamiento
+
+| Modo | Qué pasa | Pasa a |
+|---|---|---|
+| `ARRANCANDO` | NetworkManager prueba solo las redes guardadas | `CONECTADO` si conecta; `HOTSPOT` si en `wifiEsperaInicial` (45 s) no hay red |
+| `CONECTADO` | Si se cae la red, NetworkManager reintenta solo | `HOTSPOT` tras 60 s sin red **y con el carrito detenido** |
+| `HOTSPOT` | La Pi crea la red `Seguidor-Config` (WPA2) y el dashboard queda en `http://10.42.0.1/`, completo: se puede calibrar y correr igual. Cada `wifiReintento` (120 s), si el carrito está detenido y **ningún móvil está conectado al hotspot**, vuelve a probar las redes conocidas | `PROBANDO` |
+| `PROBANDO` | Baja el hotspot (la radio no puede ser punto de acceso y cliente a la vez) y prueba la red pedida o las conocidas, 30 s como máximo | `CONECTADO`, o de vuelta a `HOTSPOT` con el error |
+| `SIN_RED` | No se pudo crear el hotspot (p. ej. falta el país Wi-Fi): se reintenta cada `wifiReintento` | `PROBANDO` |
+| `DESACTIVADO` | Sin `nmcli` (PC, pruebas) o con `--sin-wifi`: no hace nada | — |
+
+Reglas:
+- **Ningún cambio de red con el carrito en marcha o calibrando**: las órdenes del dashboard devuelven 409 y los cambios automáticos esperan. Al cambiar de red el móvil perdería el dashboard y el botón PARAR.
+- **Tampoco se puede ARRANCAR mientras está `PROBANDO`** (`puedeArrancar` en `actualizar()`). El gestor marca `PROBANDO` *antes* de comprobar que el carrito está detenido, así nunca coinciden.
+- Una red agregada desde el dashboard que no conecta se **borra** de NetworkManager: una contraseña errónea no queda guardada. Después se prueban las conocidas y, si tampoco, vuelve el hotspot.
+- El perfil del hotspot se crea con `autoconnect no`, para que NetworkManager nunca lo prefiera a una red real.
+- Con el hotspot arriba la radio no siempre puede escanear: la lista de redes es la del último escaneo (justo antes de levantar el hotspot). **Actualizar lista** intenta un escaneo nuevo y, si falla, deja la anterior.
+- Los móviles conectados al hotspot se cuentan con `iw dev wlan0 station dump`; si esa orden falla, se asume que hay alguno.
+- Los SSID y contraseñas se pasan a `nmcli` como argumentos sueltos (sin shell). La contraseña viaja en el **cuerpo** del POST, nunca en la URL.
+
+### 14.2 Uso desde el dashboard
+
+Tarjeta **Wi-Fi de la Raspberry Pi**, al final de la página:
+1. Estado: red e IP, o el hotspot activo, o la red que se está probando. El último error aparece en rojo.
+2. Elige la red de la lista (u **Otra red (oculta)** y escribe su nombre), escribe la contraseña (vacía si es abierta) y pulsa **CONECTAR**.
+3. El móvil se desconecta de la Pi mientras prueba. Si conecta, conecta el móvil a esa misma red y abre `http://seguidor.local/`. Si falla, en unos 30 s vuelve `Seguidor-Config`: reconéctate y verás el error.
+4. **Reintentar redes conocidas**, **Actualizar lista** y **Olvidar** (en cada red guardada salvo la activa).
+
+Con el carrito en marcha o calibrando, los botones se deshabilitan y aparece "Detén el carrito para cambiar de red".
+
+### 14.3 Instalación (una vez)
+
+1. **Permiso para NetworkManager.** El servicio corre como tu usuario, fuera de una sesión de escritorio, y polkit le niega `nmcli` por defecto. Ajusta el usuario de `50-seguidor-wifi.rules` (trae `pi`) y cópialo:
+   ```
+   sed -i "s/subject.user == \"pi\"/subject.user == \"$USER\"/" ~/seguidor/50-seguidor-wifi.rules
+   sudo cp ~/seguidor/50-seguidor-wifi.rules /etc/polkit-1/rules.d/
+   ```
+   Comprobación: `nmcli connection show` y `nmcli device wifi list` funcionan sin `sudo` (polkit aplica la regla al momento).
+2. **País Wi-Fi** configurado (`sudo raspi-config` → *Localisation Options* → *WLAN Country*). Sin él la radio no emite y el gestor queda en `SIN_RED`.
+3. **`seguidor.service`** depende de `NetworkManager.service` y ya no de `network-online.target`: sin red, esperar a `network-online` retrasaría el arranque del cerebro (y del hotspot). Si actualizas desde una versión anterior, vuelve a copiarlo (ajustando usuario y ruta) y haz `sudo systemctl daemon-reload`.
+
+### 14.4 Parámetros (solo en `config.json`)
+
+No están en el formulario del dashboard; se editan en `~/seguidor/config.json` con el servicio detenido.
+
+| Clave | Por defecto | Descripción |
+|---|---|---|
+| `wifiHotspotSsid` | `Seguidor-Config` | Nombre de la red que crea la Pi |
+| `wifiHotspotClave` | `seguidor2026` | Contraseña WPA2 del hotspot (8–63 caracteres). **Cámbiala** |
+| `wifiEsperaInicial` | 45 s (10–600) | Espera a una red conocida al arrancar antes de levantar el hotspot |
+| `wifiReintento` | 120 s (30–3600) | Cada cuánto se reintentan las redes conocidas con el hotspot arriba |
+
+Las redes guardadas y sus contraseñas no están en `config.json`: las guarda NetworkManager en `/etc/NetworkManager/system-connections/`. El dashboard nunca muestra contraseñas.
+
+### 14.5 Endpoints
+
+| Ruta | Cuerpo (`application/x-www-form-urlencoded`) | Efecto |
+|---|---|---|
+| `POST /wifi/conectar` | `ssid`, `clave` (vacía = red abierta) | Prueba esa red y la guarda si conecta |
+| `POST /wifi/reintentar` | — | Prueba las redes conocidas |
+| `POST /wifi/olvidar` | `ssid` (nombre de la red guardada) | Borra esa red (no la activa) |
+| `POST /wifi/escanear` | — | Actualiza la lista de redes visibles |
+
+Respuestas: 200 si se encoló; 409 con el carrito en marcha o calibrando; 400 si faltan datos o la clave no tiene 8–63 caracteres; 503 con el Wi-Fi desactivado. `/estado` incluye `wifi`: `modo`, `ssid` (conexión activa o hotspot), `ip`, `redes` (`ssid`, `senal`, `segura`), `guardadas`, `probando`, `ultimoError` y `bloqueado`.

@@ -47,6 +47,15 @@
     .status-calibrando { background: rgba(41,98,255,0.3); color: #82b1ff; }
     @keyframes blink { 50% { opacity: 0.6; } }
     hr { border: 1px solid #333; margin: 15px 0; }
+    .wifi-estado { font-size: 14px; background: #141414; padding: 8px; border-radius: 4px; border: 1px solid #2a2a2a; }
+    .wifi-error { color: #ff5252; font-size: 13px; margin-top: 6px; }
+    .wifi-aviso { color: #ffd740; font-size: 13px; margin-top: 6px; }
+    .wifi-campo { width: 93%; padding: 8px; margin: 5px 0; border-radius: 4px; border: 1px solid #444; background: #2a2a2a; color: #fff; }
+    .btn-wifi { background: #00838f; color: white; width: 93%; }
+    .btn-wifi:disabled, .btn-wifi-sec:disabled { background: #455a64; color: #90a4ae; cursor: not-allowed; }
+    .btn-wifi-sec { background: #37474f; color: white; width: 45%; font-size: 13px; padding: 8px; }
+    .wifi-guardada { display: flex; justify-content: space-between; align-items: center; margin: 4px 0; font-size: 14px; }
+    .wifi-guardada button { background: #37474f; color: white; border: none; border-radius: 4px; padding: 4px 10px; cursor: pointer; }
   </style>
 </head>
 <body>
@@ -171,6 +180,23 @@
     <button class="btn btn-save" onclick="guardarParametros()">Guardar Ajustes en la Raspberry Pi</button>
   </div>
 
+  <div class="card" id="cardWifi">
+    <h3>Wi-Fi de la Raspberry Pi</h3>
+    <div class="wifi-estado" id="wifiEstado">Cargando...</div>
+    <div class="wifi-error" id="wifiError"></div>
+    <div class="wifi-aviso" id="wifiBloqueo" style="display:none;">Detén el carrito para cambiar de red.</div>
+    <div id="wifiControles">
+      <select id="wifiRed" class="wifi-campo" onchange="cambioRedWifi()"></select>
+      <input id="wifiSsidOculta" class="wifi-campo" type="text" placeholder="Nombre de la red oculta" style="display:none;" maxlength="32">
+      <input id="wifiClave" class="wifi-campo" type="password" placeholder="Contraseña (vacía si la red es abierta)" maxlength="63">
+      <button class="btn btn-wifi" id="btnWifiConectar" onclick="conectarWifi()">CONECTAR</button>
+      <button class="btn btn-wifi-sec" id="btnWifiEscanear" onclick="ordenWifi('escanear')">Actualizar lista</button>
+      <button class="btn btn-wifi-sec" id="btnWifiReintentar" onclick="ordenWifi('reintentar')">Reintentar redes conocidas</button>
+      <p class="perfil-titulo" style="color:#b0bec5;">Redes guardadas</p>
+      <div id="wifiGuardadas"></div>
+    </div>
+  </div>
+
   <script>
     let cargadoInicial = false;
     let estadoGiros = false;
@@ -200,6 +226,7 @@
               banner.style.display = "block";
           }
           ultimoUptime = data.uptime;
+          if (data.wifi) actualizarWifi(data.wifi);
 
           document.getElementById('infoCausa').innerText = data.causaRst;
           document.getElementById('infoUptime').innerText = data.uptime;
@@ -492,6 +519,91 @@
 
       fetch(`/actualizar?kp=${kp}&ki=${ki}&kd=${kd}&vBase=${vBase}&vMax=${vMax}&vBaseRapida=${vBaseRapida}&vMaxRapida=${vMaxRapida}&balance=${balance}&fPwm=${fPwm}&umbral=${umbral}&bNeo=${bNeo}&bTCS=${bTCS}&margenColor=${margenColor}&confirmColor=${confirmColor}&intervaloColor=${intervaloColor}&frenoCurva=${frenoCurva}`, { method: 'POST' })
         .then(() => alert('Parámetros guardados permanentemente en la Raspberry Pi (config.json)'));
+    }
+
+    // ---WI-FI--- (los nombres de red se insertan como texto, nunca como HTML)
+    let wifiRedesPrevias = '';
+    let wifiGuardadasPrevias = '';
+    let wifiBloqueado = false;
+    const WIFI_OCULTA = '__oculta__';
+
+    function actualizarWifi(w) {
+      let card = document.getElementById('cardWifi');
+      if (w.modo === 'DESACTIVADO') { card.style.display = 'none'; return; }
+      card.style.display = 'block';
+
+      let txt;
+      if (w.modo === 'CONECTADO') txt = `Conectado a ${w.ssid || '?'} (${w.ip || 'sin IP'})`;
+      else if (w.modo === 'HOTSPOT') txt = `Hotspot ${w.ssid} activo: dashboard en http://${w.ip}/`;
+      else if (w.modo === 'PROBANDO') txt = `Probando ${w.probando}...`;
+      else if (w.modo === 'SIN_RED') txt = 'Sin red y sin hotspot (se reintenta solo)';
+      else txt = 'Buscando redes conocidas...';
+      document.getElementById('wifiEstado').innerText = txt;
+      document.getElementById('wifiError').innerText = w.ultimoError || '';
+
+      wifiBloqueado = w.bloqueado || w.modo === 'PROBANDO';
+      document.getElementById('wifiBloqueo').style.display = w.bloqueado ? 'block' : 'none';
+      ['btnWifiConectar', 'btnWifiEscanear', 'btnWifiReintentar'].forEach(id => document.getElementById(id).disabled = wifiBloqueado);
+
+      let redesJson = JSON.stringify(w.redes);
+      if (redesJson !== wifiRedesPrevias) {
+        wifiRedesPrevias = redesJson;
+        let sel = document.getElementById('wifiRed');
+        let elegida = sel.value;
+        sel.innerHTML = '';
+        w.redes.forEach(r => sel.add(new Option(`${r.ssid}  (${r.senal}%${r.segura ? ', con clave' : ', abierta'})`, r.ssid)));
+        sel.add(new Option('Otra red (oculta)...', WIFI_OCULTA));
+        if ([...sel.options].some(o => o.value === elegida)) sel.value = elegida;
+        cambioRedWifi();
+      }
+
+      let guardadasJson = JSON.stringify([w.guardadas, w.ssid, w.modo]);
+      if (guardadasJson !== wifiGuardadasPrevias) {
+        wifiGuardadasPrevias = guardadasJson;
+        let lista = document.getElementById('wifiGuardadas');
+        lista.innerHTML = '';
+        if (!w.guardadas.length) lista.innerText = 'Ninguna';
+        w.guardadas.forEach(nombre => {
+          let fila = document.createElement('div');
+          fila.className = 'wifi-guardada';
+          let etiqueta = document.createElement('span');
+          etiqueta.textContent = nombre + (w.modo === 'CONECTADO' && nombre === w.ssid ? ' (activa)' : '');
+          fila.appendChild(etiqueta);
+          if (!(w.modo === 'CONECTADO' && nombre === w.ssid)) {
+            let b = document.createElement('button');
+            b.textContent = 'Olvidar';
+            b.onclick = () => { if (confirm(`¿Olvidar la red ${nombre}?`)) ordenWifi('olvidar', { ssid: nombre }); };
+            fila.appendChild(b);
+          }
+          lista.appendChild(fila);
+        });
+      }
+    }
+
+    function cambioRedWifi() {
+      let oculta = document.getElementById('wifiRed').value === WIFI_OCULTA;
+      document.getElementById('wifiSsidOculta').style.display = oculta ? 'block' : 'none';
+    }
+
+    function ordenWifi(orden, datos) {
+      if (wifiBloqueado) return Promise.resolve();
+      return fetch(`/wifi/${orden}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams(datos || {}),
+      }).then(res => res.text().then(t => { if (!res.ok) alert(t); })).then(() => actualizar());
+    }
+
+    function conectarWifi() {
+      let sel = document.getElementById('wifiRed').value;
+      let ssid = sel === WIFI_OCULTA ? document.getElementById('wifiSsidOculta').value.trim() : sel;
+      let clave = document.getElementById('wifiClave').value;
+      if (!ssid) { alert('Elige una red o escribe su nombre.'); return; }
+      if (clave && (clave.length < 8 || clave.length > 63)) { alert('La contraseña debe tener entre 8 y 63 caracteres.'); return; }
+      if (!confirm(`El móvil se desconectará de la Pi mientras prueba la red.\n\n` +
+                   `Si la conexión funciona, conecta el móvil a ${ssid} y abre http://seguidor.local/.\n` +
+                   `Si falla, la Pi vuelve a crear su hotspot en unos 30 s: reconéctate a él.`)) return;
+      ordenWifi('conectar', { ssid: ssid, clave: clave }).then(() => { document.getElementById('wifiClave').value = ''; });
     }
 
     setInterval(actualizar, 500);

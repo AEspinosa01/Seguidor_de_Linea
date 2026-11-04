@@ -1,11 +1,12 @@
 # Servicio systemd del cerebro del seguidor de línea.
 # Cambia "pi" y /home/pi/seguidor por tu usuario y la carpeta donde copiaste RaspberryPi5/.
-# Instalación: ver FUNCIONAMIENTO.md, sección 3.
+# Instalación: ver FUNCIONAMIENTO.md, sección 3 (y la regla polkit 50-seguidor-wifi.rules, sección 14).
 
 [Unit]
 Description=Cerebro del seguidor de línea (Raspberry Pi 5 + ESP32-S3)
-After=network-online.target
-Wants=network-online.target
+# No espera a tener red: si no hay ninguna conocida, el propio cerebro levanta el hotspot
+After=NetworkManager.service
+Wants=NetworkManager.service
 
 [Service]
 User=pi

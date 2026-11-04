@@ -1,6 +1,6 @@
 # Wi-Fi con redes conocidas y hotspot de configuración (Raspberry Pi 5)
 
-Fecha: 04/11/2026 · Estado: diseño aprobado en conversación, pendiente de revisión escrita.
+Fecha: 04/11/2026 · Estado: aprobado e implementado (pendiente de prueba en la Pi; ver `PENDIENTES.md`).
 
 ## 1. Objetivo
 
