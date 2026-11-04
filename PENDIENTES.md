@@ -1,16 +1,22 @@
 # Pendientes
 
-Estado del proyecto al cierre de la sesión del 28/10/2026 (versión Raspberry Pi 5 + ESP32-S3). La documentación de cómo funciona cada parte está en [`RaspberryPi5/FUNCIONAMIENTO.md`](RaspberryPi5/FUNCIONAMIENTO.md).
+Estado del proyecto al cierre de la sesión del 04/11/2026 (versión Raspberry Pi 5 + ESP32-S3). La documentación de cómo funciona cada parte está en [`RaspberryPi5/FUNCIONAMIENTO.md`](RaspberryPi5/FUNCIONAMIENTO.md).
 
 | Tema | Estado |
 |---|---|
-| Lectura de colores | ❌ Sigue dando lecturas falsas (sobre todo VERDE y AZUL) |
+| Lectura de colores | ✅ Detecta los tres colores en pista tras bajar el intervalo de lectura (`intervaloColor`). Vigilar si reaparecen falsos (sobre todo VERDE y AZUL) |
+| Re-disparo al detenerse sobre una marca | 🔧 Corregido (el bloqueo no se libera durante la acción); falta confirmarlo en pista |
+| Reversa | 🔧 Recta, sin PID, siempre a la velocidad base del perfil normal; falta confirmar en pista que mantiene la línea |
+| Control en perfil rápido | 🔧 Se pierde algo de control; `frenoCurva` (0 = off) listo para ajustar en pista |
+| Pausa por color | ✅ Pasó de 5 s a 10 s, como pide el enunciado |
 | Giro de calibración | ❌ No completa el giro: a PWM 180 el carrito patina |
 | Sensores exteriores (polaridad) | ✅ Correctos tal como están: marca = lectura por **encima** del umbral. No tocar |
 
 ---
 
-## 1. Lectura de colores: depurar las lecturas falsas
+## 1. Lectura de colores: vigilar las lecturas falsas
+
+**Estado (04/11/2026).** El carrito ya detecta los tres colores en pista. Lo que más ayudó fue poder bajar el tiempo entre lecturas desde el dashboard (`intervaloColor`, antes fijo en 100 ms). Lo que sigue es histórico: úsalo solo si los falsos reaparecen.
 
 **Síntoma.** En carrera siguen apareciendo colores que no están en la pista, sobre todo **VERDE** y, en menor medida, **AZUL**.
 
@@ -20,7 +26,7 @@ Estado del proyecto al cierre de la sesión del 28/10/2026 (versión Raspberry P
 |---|---|---|
 | Ganancia del TCS34725 | 16x, integración 24 ms | `ESP32_S3_Esclavo.ino` |
 | Brillo del LED del TCS | 255 | dashboard (`bTCS`) |
-| Lectura del color | cada 100 ms | `INTERVALO_RGB` en el ESP32 |
+| Lectura del color | `intervaloColor` (100 ms por defecto; se ajusta en el dashboard) | `INTERVALO_RGB` en el ESP32, comando `I,<ms>` |
 | Clasificación | por las 5 referencias guardadas (fondo, línea, rojo, verde, azul) | `clasificarColor()` |
 | Peso del tono en lecturas oscuras | baja en proporción al brillo | `clasificarColor()` |
 | Margen de error por canal | ±20 % en R, G, B y CLEAR | dashboard (`margenColor`) |
@@ -40,7 +46,7 @@ Con esos números se puede repetir el análisis de `RaspberryPi5/pruebas/analisi
 - **Ajustar el margen y la confirmación** con los desvíos medidos: el margen por encima del de las marcas reales y por debajo del de las falsas; la confirmación a 3.
 - **Registrar las lecturas en un archivo** (CSV en la Pi con R, G, B, CLEAR, resultado y hora) durante una carrera, para analizarlas después en el PC y ver exactamente qué lecturas dan los falsos.
 - **Guardar la variación de cada referencia**, no solo su promedio: el mínimo y el máximo de cada canal mientras se captura. El margen de cada canal saldría de esa variación real en lugar de un % fijo.
-- **Leer el color más a menudo** (`INTERVALO_RGB` de 100 a 50 ms en el ESP32; el mínimo razonable es unos 30 ms por la integración de 24 ms). Así se puede pedir más confirmación sin perder marcas a velocidad alta. Requiere reprogramar el ESP32.
+- **Leer el color más a menudo**: ya se puede desde el dashboard (`intervaloColor`; el mínimo razonable es unos 30 ms por la integración de 24 ms). Así se puede pedir más confirmación sin perder marcas a velocidad alta.
 - **Comparar solo el tono para los colores**, sin el CLEAR, si el falso viene de cambios de brillo: altura del sensor, vibración, sombras.
 - **Revisar el montaje**: altura fija del sensor y protección contra la luz ambiente.
 
@@ -66,7 +72,20 @@ Si el carrito patina, gira menos de lo que debería en ese tiempo, los sensores 
 
 ---
 
-## 3. Sensores exteriores: correctos
+## 3. Reversa y perfil rápido: ajustar en pista
+
+**Reversa.** Retrocede en línea recta 3 s, **siempre a la velocidad base del perfil normal** (aunque vaya en el rápido), y luego sigue con el perfil que llevaba. Se probó una reversa con PID y empeoró: no repetirla. Con el arreglo IR ~15 cm delante del eje, la marcha atrás recta tiende a desviarse; si aun a velocidad normal pierde la línea:
+- Medir hacia qué lado se desvía y cuánto.
+- Ajustar la velocidad base del perfil normal o el `balance` (trim).
+- Acortar `ACCION_RETROCESO` solo si el enunciado lo permite (pide 3 s).
+
+**Perfil rápido.** `frenoCurva` resta `frenoCurva × |error|` PWM a la base (sin bajar de la base normal). Empezar en 20 y subir de 10 en 10 hasta que no se salga en curvas. Si no basta, bajar `vBaseRapida` / `vMaxRapida` o subir Kd.
+
+**Re-disparo.** Detenerse 10 s sobre una marca de 10 cm no debe volver a frenar. Si ocurriera, subir `COLOR_REARME` en `cerebro.py`.
+
+---
+
+## 4. Sensores exteriores: correctos
 
 Con la última versión publicada, la memoria de bifurcaciones funciona bien: una marca se detecta cuando la lectura analógica está **por encima** del umbral (`ext > umbral`, en `pasoControl()` y en el dashboard). **No cambiar.**
 
@@ -83,9 +102,9 @@ python RaspberryPi5/pruebas/ejecutar_pruebas.py
 | Archivo | Qué comprueba |
 |---|---|
 | `prueba_calib.py` | Calibración de los sensores exteriores |
-| `prueba_perfiles.py` | Perfiles de velocidad y PWM del giro de calibración |
+| `prueba_perfiles.py` | Perfiles de velocidad, PWM del giro de calibración y `frenoCurva` |
 | `prueba_polaridad.py` | Polaridad de los sensores exteriores |
-| `prueba_colores.py` | Acciones por color (detener, cambiar perfil, retroceder) |
+| `prueba_colores.py` | Acciones por color (detener 10 s, cambiar perfil, retroceder recto a velocidad normal) y que no se repita al detenerse sobre una marca |
 | `prueba_referencias.py` | Clasificación por referencias y su guardado |
 | `prueba_margen.py` | Margen de error y confirmación de los colores |
 | `prueba_interruptor.py` | Botón de lectura de colores |
