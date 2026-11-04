@@ -95,16 +95,13 @@ trama(c, ROJO, 11.1); assert c.accionColor is None, "no debe repetir sobre la mi
 trama(c, FONDO, 11.2); trama(c, FONDO, 11.8); trama(c, ROJO, 11.9); assert c.accionColor == "DETENER"  # marca nueva
 print("REARME EN PAUSA OK")
 
-# Reversa: con el arreglo delante del eje, error > 0 -> rueda izquierda más rápida (misma rotación que hacia delante)
-c = nuevo(); c.Kp, c.Kd = 20.0, 0.0
+# Reversa recta a la velocidad base del perfil NORMAL, también desde el perfil rápido
+c = nuevo(); c.Kp, c.Kd = 20.0, 12.0
+c.perfilRapido = True; c.velocidadBase = 150; c.velocidadBaseRapida = 220
 trama(c, AZUL, 1.0)
-izq, der = trama(c, "S,0,0,0,0,1,0,0", 1.01)     # línea a la derecha del centro: error = 2
-assert izq < 0 and der < 0 and izq > der, (izq, der)
-izq, der = trama(c, "S,0,0,1,0,0,0,0", 1.02)     # línea a la izquierda: error = -2
-assert izq < 0 and der < 0 and izq < der, (izq, der)
-assert trama(c, RECTO, 1.03) == (-180, -180)
-c.velReversa = 120; assert trama(c, RECTO, 1.04) == (-120, -120)
-c.gananciaReversa = 0.5; c.ultimoError = 0
-izq, der = trama(c, "S,0,0,0,0,1,0,0", 1.05)
-assert (izq, der) == (-100, -140), (izq, der)   # error 2 * Kp 20 * 0.5 = 20 sobre la base -120
-print("REVERSA PID OK")
+assert trama(c, RECTO, 1.01) == (-150, -150)
+assert trama(c, "S,0,0,0,0,1,0,0", 1.02) == (-150, -150)   # sin PID: el error no la modifica
+assert trama(c, "S,0,0,1,0,0,0,0", 1.03) == (-150, -150)
+c.balanceMotores = 10; assert trama(c, RECTO, 1.04) == (-160, -140); c.balanceMotores = 0
+assert trama(c, RECTO, 4.01) == (220, 220) and c.perfilActivoRapido()   # vuelve a la velocidad rápida
+print("REVERSA RECTA OK")

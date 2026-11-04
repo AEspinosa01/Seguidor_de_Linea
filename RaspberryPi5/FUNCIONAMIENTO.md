@@ -299,7 +299,7 @@ Con el carrito en marcha, cuando el sensor de color (sección 6) detecta **ROJO*
 |---|---|
 | `PERFIL` | Cambia entre el perfil normal y el rápido (sección 5.2.1) y sigue la línea sin parar |
 | `DETENER` | Para los motores 10 s (`ACCION_PAUSA`) y luego sigue la línea |
-| `RETROCEDER` | Va marcha atrás 3 s (`ACCION_RETROCESO`) **siguiendo la línea con el mismo PID**: como el arreglo IR está ~15 cm delante del eje motriz, la corrección gira en el mismo sentido que hacia delante (`vIzq = -base + corr`, `vDer = -base - corr`). Usa `velReversa` (0 = base del perfil activo) y `gananciaReversa`, con el balance aplicado, y luego sigue la línea |
+| `RETROCEDER` | Va marcha atrás en línea recta 3 s (`ACCION_RETROCESO`) **siempre a la velocidad base del perfil normal**, con el balance aplicado, aunque el carrito vaya en el perfil rápido. Al terminar sigue la línea con el perfil que llevaba (rápido o normal) |
 
 **Asignación antes de cada intento.** El flujo de arranque es **CALIBRAR → INICIAR → elegir acciones → ARRANCAR**:
 
@@ -444,8 +444,6 @@ Parámetros de `/actualizar` (los mismos que antes):
 | `margenColor` | Desvío máximo (± %) de cada canal respecto a la referencia para aceptar un color de acción (1–100) | Sí |
 | `confirmColor` | Lecturas seguidas del mismo color para disparar su acción (1–5) | Sí |
 | `intervaloColor` | Milisegundos entre lecturas del sensor de color (20–500); se envía al ESP32 con `I,<ms>` | Sí |
-| `velReversa` | PWM base al retroceder (0–255; 0 = la base del perfil activo) | Sí |
-| `gananciaReversa` | Multiplicador de la corrección del PID en reversa (0,1–3,0) | Sí |
 | `frenoCurva` | Perfil rápido: PWM que se resta a la base por cada unidad de \|error\| (0–100; 0 = desactivado). No baja de la base del perfil normal | Sí |
 | `guardarColor` | Guarda la lectura actual (promedio de 0,5 s) como referencia: `FONDO`, `LINEA`, `ROJO`, `VERDE` o `AZUL`. Solo con el robot detenido | Sí |
 | `borrarColores` (1) | Borra las referencias de color. Solo con el robot detenido | Sí |
@@ -495,8 +493,6 @@ Valores por defecto (primer arranque o archivo borrado), los mismos que tenía l
 | `margenColor` | 20 (%) |
 | `confirmColor` | 2 (lecturas) |
 | `intervaloColor` | 100 (ms) |
-| `velReversa` | 0 (= base del perfil) |
-| `gananciaReversa` | 1,0 |
 | `frenoCurva` | 0 (desactivado) |
 
 Los parámetros que había guardados en la NVS del ESP32 **no se migran solos**. Si tenías un ajuste fino, cópialo desde el dashboard antiguo antes de reprogramar el ESP32, o escríbelo en el dashboard nuevo.

@@ -103,8 +103,6 @@ PARAMETROS_POR_DEFECTO = {
     "margenColor": 20,   # % de desvío máximo de cada canal respecto a la referencia del color
     "confirmColor": 2,   # Lecturas seguidas del mismo color para disparar su acción
     "intervaloColor": 100,  # ms entre lecturas del sensor de color (menos = detecta antes)
-    "velReversa": 0,        # PWM base en reversa (0 = la velocidad base del perfil activo)
-    "gananciaReversa": 1.0, # Multiplicador de la corrección del PID al retroceder
     "frenoCurva": 0,        # Perfil rápido: PWM que se resta a la base por cada unidad de |error|
     "colores": True,     # Lectura de colores activada: los colores disparan sus acciones
 }
@@ -234,8 +232,6 @@ class Cerebro:
         self.margenColor = 20
         self.confirmColor = 2
         self.intervaloColor = 100
-        self.velReversa = 0
-        self.gananciaReversa = 1.0
         self.frenoCurva = 0
         self.coloresHabilitados = True  # Desactivada: el sensor se sigue leyendo pero no dispara acciones
         self.colorMasParecido = None  # Diagnóstico: color de acción más cercano a la última lectura
@@ -300,8 +296,6 @@ class Cerebro:
         self.margenColor = leer("margenColor", int)
         self.confirmColor = leer("confirmColor", int)
         self.intervaloColor = constrain(leer("intervaloColor", int), 20, 500)
-        self.velReversa = constrain(leer("velReversa", int), 0, 255)
-        self.gananciaReversa = constrain(leer("gananciaReversa", float), 0.1, 3.0)
         self.frenoCurva = constrain(leer("frenoCurva", int), 0, 100)
         self.coloresHabilitados = leer("colores", bool)
 
@@ -341,8 +335,6 @@ class Cerebro:
             "margenColor": self.margenColor,
             "confirmColor": self.confirmColor,
             "intervaloColor": self.intervaloColor,
-            "velReversa": self.velReversa,
-            "gananciaReversa": self.gananciaReversa,
             "frenoCurva": self.frenoCurva,
             "colores": self.coloresHabilitados,
         }
@@ -796,15 +788,11 @@ class Cerebro:
             return None
         if self.accionColor == "DETENER":
             return self.moverMotores(0, 0)
-        # Reversa con PID: el arreglo IR va ~15 cm delante del eje motriz, así que el giro que
-        # corrige el frente es el mismo que hacia delante (rueda izquierda más rápida con error > 0)
-        _, irLatIzq, irCentIzq, irCentro, irCentDer, irLatDer, _ = self.lecturasIR
-        correccion = self.calcularCorreccionPID(irLatIzq, irCentIzq, irCentro, irCentDer, irLatDer) * self.gananciaReversa
-        velocidadBase, _ = self.velocidadesPerfil()
-        if self.velReversa > 0:
-            velocidadBase = self.velReversa
-        return self.moverMotores(int(-(velocidadBase + self.balanceMotores) + correccion),
-                                 int(-(velocidadBase - self.balanceMotores) - correccion))
+        # Reversa recta SIEMPRE a la velocidad base del perfil normal, aunque vaya en el rápido:
+        # a velocidad rápida el carrito pierde la línea. Al terminar, el perfil activo no cambió,
+        # así que sigue a la velocidad que llevaba.
+        velocidadBase = self.velocidadBase
+        return self.moverMotores(-(velocidadBase + self.balanceMotores), -(velocidadBase - self.balanceMotores))
 
     # -----------------------------------------------------------------
     # Dashboard
@@ -852,8 +840,6 @@ class Cerebro:
                 "margenColor": self.margenColor,
                 "confirmColor": self.confirmColor,
                 "intervaloColor": self.intervaloColor,
-                "velReversa": self.velReversa,
-                "gananciaReversa": self.gananciaReversa,
                 "frenoCurva": self.frenoCurva,
                 "colores": self.coloresHabilitados,
                 "colorMasParecido": self.colorMasParecido,
@@ -967,12 +953,6 @@ class Cerebro:
             if "intervaloColor" in args:
                 self.intervaloColor = constrain(aEntero(args["intervaloColor"]), 20, 500)
                 self.encolar(f"I,{self.intervaloColor}")
-                huboCambioParametros = True
-            if "velReversa" in args:
-                self.velReversa = constrain(aEntero(args["velReversa"]), 0, 255)
-                huboCambioParametros = True
-            if "gananciaReversa" in args:
-                self.gananciaReversa = constrain(aReal(args["gananciaReversa"]), 0.1, 3.0)
                 huboCambioParametros = True
             if "frenoCurva" in args:
                 self.frenoCurva = constrain(aEntero(args["frenoCurva"]), 0, 100)
