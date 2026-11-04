@@ -19,11 +19,11 @@ Las dos placas se comunican por **UART a 460800 baudios** con un protocolo de te
 
 - **PID a 100 Hz**: el ESP32 envía los 7 sensores IR cada 10 ms y la Pi responde con las velocidades de los motores.
 - **Bifurcaciones con memoria**: los sensores exteriores analógicos recuerdan hacia qué lado girar en la próxima intersección.
-- **Dos perfiles de velocidad** (normal y rápido), cada uno con su velocidad base y su velocidad máxima, seleccionables desde el dashboard.
+- **Dos perfiles de velocidad** (normal y rápido), cada uno con su velocidad base y su velocidad máxima, seleccionables desde el dashboard. En el rápido, un **freno en curvas** opcional baja la velocidad según el error.
 - **Calibración antes de cada intento**: el carrito gira sobre sí mismo, mide el mínimo y el máximo de cada sensor exterior y fija un umbral propio para cada uno.
 - **Giro no bloqueante**: la maniobra en la intersección es una máquina de estados; el dashboard y el botón PARAR funcionan durante el giro.
 - **Sensor de color TCS34725**: clasificación en rojo, verde, azul, negro, blanco o saturado.
-- **Acciones por color**: al detectar rojo, verde o azul, el carrito cambia de perfil de velocidad, se detiene 5 s o retrocede 3 s. La acción de cada color se elige en el dashboard antes de cada intento.
+- **Acciones por color**: al detectar rojo, verde o azul, el carrito cambia de perfil de velocidad, se detiene 10 s o retrocede 3 s en línea recta (siempre a la velocidad del perfil normal). La acción de cada color se elige en el dashboard antes de cada intento.
 - **Dashboard web** en la Pi: sensores en vivo, estado del enlace, diagnóstico y ajuste de todos los parámetros.
 - **Parámetros persistentes** en `config.json`, con escritura atómica.
 - **Doble failsafe**: el ESP32 para los motores si no recibe órdenes en 200 ms, y la Pi detiene el robot si no recibe sensores en 0,5 s o detecta un reinicio del ESP32.
@@ -413,7 +413,8 @@ El campo **Umbral manual** solo se usa mientras no hay ninguna calibración (por
    - Pon el sensor sobre cada marca y mira su desvío (normalmente pocos %).
    - Pásalo por el fondo, la línea y los bordes, y mira qué desvío alcanzan.
    - En el panel de ajustes, deja el **Margen de color** entre ambos valores: por encima del desvío de las marcas y por debajo del de las lecturas falsas.
-   - Si aún hay falsas, sube **Lecturas seguidas para confirmar** (2 por defecto, unos 200 ms sobre la marca).
+   - Si aún hay falsas, sube **Lecturas seguidas para confirmar** (2 por defecto).
+   - Si el color tarda en detectarse, baja el **Intervalo de lectura de color** (100 ms por defecto; 40 ms con confirmación 2 detecta en unos 80 ms; no bajes de ~30 ms, la integración del sensor ya son 24 ms).
    - Guarda.
 
 Las referencias se guardan en `config.json` y se conservan al reiniciar. Vuelve a guardarlas si cambias de pista, de iluminación o de altura del sensor. **BORRAR REFERENCIAS** vuelve a la clasificación automática, que con el LED a 255 confunde el fondo blanco con ROJO. Por eso, **sin las cinco referencias los colores no disparan acciones**: el panel de acciones lo avisa.
@@ -436,6 +437,7 @@ Las referencias se guardan en `config.json` y se conservan al reiniciar. Vuelve 
 4. Si con la línea recta el carrito se va siempre hacia un lado, corrige con **Trim Balance** (positivo acelera la rueda izquierda). Usa **Ki** solo si el balance no basta.
 5. Ve subiendo **Velocidad Base** del perfil normal y reajusta Kp/Kd. Deja **Velocidad Máx** unos 40–60 puntos por encima de la base para que el PID tenga margen. Por debajo de unos **180** el carrito no vence la inercia.
 6. Cuando el perfil normal vaya bien, pulsa **PERFIL** hasta que diga **RÁPIDO** y ajusta su **Velocidad Base** y **Velocidad Máx** (grupo *Perfil rápido*). Kp, Ki y Kd son comunes, así que el PID tiene que funcionar en los dos; si el rápido oscila demasiado, busca un Kp/Kd que sirva para ambos o baja su velocidad.
+   Si en el rápido el carrito se sale en las curvas, sube **Freno en curvas** (0 = desactivado; prueba 20 y sube de 10 en 10): en las rectas va a la velocidad rápida y en las curvas baja, sin pasar de la base del perfil normal.
 7. Si la pista tiene intersecciones, pulsa **BIFURCACIONES** hasta que diga **ACTIVADAS** (este botón se guarda al momento).
 
 Los valores guardados quedan en `~/seguidor/config.json` y se conservan entre reinicios.
@@ -452,8 +454,8 @@ Los valores guardados quedan en `~/seguidor/config.json` y se conservan entre re
 6. **CALIBRAR**: el NeoPixel se pone **azul**, el carrito gira a ambos lados y vuelve. Espera a que la calibración diga **OK (lista para INICIAR)** (Parte 9.2).
 7. **INICIAR**: se abre el panel **Acción para cada color**, con un desplegable para ROJO, VERDE y AZUL. Elige en cada uno:
    - **Cambiar perfil normal/rápido**: alterna entre los dos perfiles de velocidad y sigue sin parar.
-   - **Detenerse 5 s**: para 5 s y continúa.
-   - **Retroceder 3 s**: va marcha atrás en recto 3 s y continúa. Al volver a pasar por esa misma marca no repite la acción.
+   - **Detenerse 10 s**: para 10 s y continúa. Aunque la lectura parpadee en el borde de la marca, no vuelve a frenar sobre la misma marca.
+   - **Retroceder 3 s**: va marcha atrás en recto 3 s, siempre a la velocidad base del perfil normal aunque vaya en el rápido (sin PID), y continúa con el perfil que llevaba. Al volver a pasar por esa misma marca no repite la acción.
 
    Puedes repetir acción entre colores. El botón **ARRANCAR** se habilita cuando los tres colores tienen acción; **CANCELAR** cierra el panel. Si la **LECTURA DE COLORES** está desactivada, el panel no muestra los desplegables y **ARRANCAR** está habilitado desde el principio.
 8. **ARRANCAR**: el NeoPixel se pone **verde** y el estado pasa a **CORRIENDO**. Durante la carrera el estado también puede mostrar **GIRANDO EN BIFURCACIÓN**, **DETENIDO POR COLOR (5 s)** o **RETROCEDIENDO POR COLOR (3 s)**. El recuadro de acciones muestra la última que se ejecutó.
@@ -569,6 +571,8 @@ arduino-cli upload  --fqbn esp32:esp32:esp32s3 -p <COMx> ESP32_S3_Esclavo
 | `colores` | sí / no | sí | Lectura de colores: desactivada, los colores no disparan acciones y no hay que asignarlas para arrancar |
 | `margenColor` | 1–100 | 20 | Desvío máximo (± %) de cada canal respecto a la referencia para aceptar un color |
 | `confirmColor` | 1–5 | 2 | Lecturas seguidas del mismo color para disparar su acción |
+| `intervaloColor` | 20–500 ms | 100 | Tiempo entre lecturas del sensor de color (menos = detecta antes). Se envía al ESP32 con `I,<ms>` |
+| `frenoCurva` | 0–100 | 0 | Perfil rápido: PWM que se resta a la base por cada unidad de \|error\| (0 = desactivado). No baja de la base del perfil normal |
 | `guardarColor` | `FONDO`, `LINEA`, `ROJO`, `VERDE`, `AZUL` | — | Guarda la lectura actual como referencia de esa superficie (solo detenido) |
 | `borrarColores` | 1 | — | Borra las referencias de color (solo detenido) |
 
@@ -593,12 +597,13 @@ Las tramas con checksum incorrecto se descartan y se cuentan. Las líneas que em
 | Dirección | Trama | Frecuencia | Contenido |
 |---|---|---|---|
 | ESP32 → Pi | `S,ext0,lat1,cIzq2,centro3,cDer4,lat5,ext6` | 10 ms | Los 7 IR (analógicos 0–4095, digitales 0/1, `1` = línea) |
-| ESP32 → Pi | `C,r,g,b,c` | 100 ms | Valores crudos del TCS34725 |
+| ESP32 → Pi | `C,r,g,b,c` | `intervaloColor` (100 ms por defecto) | Valores crudos del TCS34725 |
 | ESP32 → Pi | `H,uptime,tcs,errores,causa` | Al arrancar | El ESP32 acaba de reiniciarse |
 | ESP32 → Pi | `I,uptime,tcs,errores,causa` | 1 s | Informe de estado |
 | Pi → ESP32 | `M,pwmIzq,pwmDer` | Una por cada `S` | Velocidades con signo (±255). Sirve también de latido |
 | Pi → ESP32 | `F,hz` | Al conectar o cambiar `fPwm` | Frecuencia PWM de los motores |
 | Pi → ESP32 | `L,brillo` | Al conectar o cambiar `bTCS` | Brillo del LED del TCS |
+| Pi → ESP32 | `I,ms` | Al conectar o cambiar `intervaloColor` | Intervalo entre lecturas de color (20–500 ms) |
 | Pi → ESP32 | `N,r,g,b` | Al cambiar de estado o `bNeo` | Color del NeoPixel |
 
 ### LED de estado (NeoPixel)

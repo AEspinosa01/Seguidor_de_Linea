@@ -151,6 +151,7 @@ Ejemplo: `M,120,-80*5B`. Las tramas con checksum incorrecto o mal formadas se de
 | `F,hz` | Al conectar y al cambiar `fPwm` | Frecuencia PWM de los motores (100–40000) |
 | `L,brillo` | Al conectar y al cambiar `bTCS` | Brillo del LED del TCS (0–255) |
 | `N,r,g,b` | Al conectar y al cambiar de estado o `bNeo` | Color del NeoPixel |
+| `I,ms` | Al conectar y al cambiar `intervaloColor` | Intervalo entre lecturas de color (20–500 ms) |
 
 ### 4.3 Ritmo del control
 
