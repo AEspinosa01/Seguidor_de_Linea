@@ -29,6 +29,11 @@
     .btn-arrancar:disabled { background: #455a64; color: #90a4ae; cursor: not-allowed; }
     .btn-cancelar { background: #37474f; color: white; width: 93%; font-size: 13px; padding: 8px; }
     .status-accion { background: rgba(255,171,0,0.25); color: #ffd740; }
+    .conteo-container { display: flex; justify-content: center; gap: 10px; margin: 10px 0 0 0; }
+    .conteo-box { flex: 1; border-radius: 8px; padding: 10px 0; background: #141414; border: 2px solid #444; }
+    .conteo-box .conteo-nombre { font-size: 12px; font-weight: bold; }
+    .conteo-box .conteo-num { font-size: 34px; font-weight: bold; line-height: 1.1; }
+    .msg-error { display: none; background: #b71c1c; color: #fff; font-weight: bold; font-size: 13px; padding: 10px; border-radius: 6px; margin: 0 0 10px 0; box-shadow: 0 0 10px #d50000; }
     .btn-ref { width: 18%; padding: 8px 2px; font-size: 11px; margin: 2px; color: white; }
     .calib-info { font-size: 13px; color: #aaa; margin-top: 8px; background: #141414; padding: 8px; border-radius: 4px; border: 1px solid #2a2a2a; }
     .calib-ok { color: #00e676; }
@@ -85,16 +90,17 @@
     </div>
     <!-- Se abre con INICIAR: hay que asignar una acción a cada color para poder ARRANCAR -->
     <div id="panelAcciones" class="panel-acciones">
-      <h4 style="margin: 0 0 8px 0; color: #80deea;">Acción para cada color</h4>
+      <h4 id="tituloAcciones" style="margin: 0 0 8px 0; color: #80deea;">Acción para cada color</h4>
+      <div id="msgError" class="msg-error"></div>
       <p id="avisoRefs" style="display:none; color:#ffab40; font-size:12px; margin:0 0 8px 0;">⚠ Faltan referencias de color: con la clasificación automática los colores NO disparan acciones. Guárdalas en la tarjeta del sensor de color.</p>
       <p id="avisoColoresOff" style="display:none; color:#b0bec5; font-size:13px; margin:0 0 8px 0;">Lectura de colores DESACTIVADA: el carrito no ejecutará acciones por color. Puedes ARRANCAR directamente.</p>
       <div id="selectoresAcciones">
-        <div class="input-group"><label style="color:#ff5252; font-weight:bold;">ROJO:</label><select id="accionRojo" class="sel-accion" onchange="revisarAcciones()"></select></div>
-        <div class="input-group"><label style="color:#69f0ae; font-weight:bold;">VERDE:</label><select id="accionVerde" class="sel-accion" onchange="revisarAcciones()"></select></div>
-        <div class="input-group"><label style="color:#40c4ff; font-weight:bold;">AZUL:</label><select id="accionAzul" class="sel-accion" onchange="revisarAcciones()"></select></div>
+        <div class="input-group"><label style="color:#ff5252; font-weight:bold;">ROJO:</label><select id="accionRojo" class="sel-accion" onchange="cambioAccion('accionRojo', 'ROJO')"></select></div>
+        <div class="input-group"><label style="color:#69f0ae; font-weight:bold;">VERDE:</label><select id="accionVerde" class="sel-accion" onchange="cambioAccion('accionVerde', 'VERDE')"></select></div>
+        <div class="input-group"><label style="color:#40c4ff; font-weight:bold;">AZUL:</label><select id="accionAzul" class="sel-accion" onchange="cambioAccion('accionAzul', 'AZUL')"></select></div>
       </div>
       <button id="btnArrancar" class="btn btn-arrancar" onclick="arrancar()" disabled>ARRANCAR</button>
-      <button class="btn btn-cancelar" onclick="ocultarAcciones()">CANCELAR</button>
+      <button id="btnCancelarAcc" class="btn btn-cancelar" onclick="ocultarAcciones()">CANCELAR</button>
     </div>
     <div class="calib-info">
       Calibración: <strong id="infoCalib">PENDIENTE</strong><br>
@@ -105,6 +111,17 @@
       Acciones: <strong id="infoAcciones">sin asignar</strong><br>
       Última acción por color: <strong id="infoUltimaAccion">NINGUNA</strong>
     </div>
+  </div>
+
+  <!-- SEGMENTOS DE COLOR ENCONTRADOS (en vivo; se ponen a cero en cada ARRANCAR) -->
+  <div class="card">
+    <h3 style="margin-top:0; color: #ffd740;">Segmentos de color encontrados</h3>
+    <div class="conteo-container">
+      <div class="conteo-box" style="border-color:#ff5252;"><div class="conteo-nombre" style="color:#ff5252;">ROJO</div><div id="conteoRojo" class="conteo-num">0</div></div>
+      <div class="conteo-box" style="border-color:#69f0ae;"><div class="conteo-nombre" style="color:#69f0ae;">VERDE</div><div id="conteoVerde" class="conteo-num">0</div></div>
+      <div class="conteo-box" style="border-color:#40c4ff;"><div class="conteo-nombre" style="color:#40c4ff;">AZUL</div><div id="conteoAzul" class="conteo-num">0</div></div>
+    </div>
+    <p style="font-size:11px; color:#888; margin:8px 0 0 0;">Se reinicia al pulsar ARRANCAR y se conserva al parar.</p>
   </div>
 
   <!-- SENSOR TCS34725 EN VIVO -->
@@ -212,9 +229,14 @@
     const SELECTORES_ACCION = ['accionRojo', 'accionVerde', 'accionAzul'];
     // Mismas claves que COLORES_REFERENCIA en cerebro.py
     const REFERENCIAS = ['FONDO', 'LINEA', 'ROJO', 'VERDE', 'AZUL'];
+    // Color de cada selector, para mostrar y revertir la acción asignada
+    const COLOR_DE_SELECTOR = { accionRojo: 'ROJO', accionVerde: 'VERDE', accionAzul: 'AZUL' };
     let estadoActivo = false;
     let estadoColores = true;
     let ultimoUptime = -1;
+    let accionesActuales = {};
+    let panelEnCarrera = false;
+    let temporizadorError = null;
 
     function actualizar() {
       fetch('/estado')
@@ -346,8 +368,12 @@
               ? `ROJO → ${ACCIONES[a.ROJO]} · VERDE → ${ACCIONES[a.VERDE]} · AZUL → ${ACCIONES[a.AZUL]}`
               : "sin asignar";
           document.getElementById('infoUltimaAccion').innerText = data.ultimaAccion;
+          document.getElementById('conteoRojo').innerText = data.conteoColores.ROJO;
+          document.getElementById('conteoVerde').innerText = data.conteoColores.VERDE;
+          document.getElementById('conteoAzul').innerText = data.conteoColores.AZUL;
           estadoActivo = data.activo;
-          if (data.activo) ocultarAcciones();
+          accionesActuales = data.acciones;
+          actualizarPanelEnCarrera(data);
 
           let badge = document.getElementById('statusBadge');
           if (data.calibrando) {
@@ -430,19 +456,76 @@
       fetch('/actualizar?activo=0', { method: 'POST' }).then(() => actualizar());
     }
 
-    function mostrarAcciones() {
-      // Cada intento empieza con los tres colores sin asignar
+    function llenarSelectores(valores) {
       SELECTORES_ACCION.forEach(id => {
         let sel = document.getElementById(id);
         sel.innerHTML = '<option value="">— Elige una acción —</option>' +
           Object.entries(ACCIONES).map(([clave, texto]) => `<option value="${clave}">${texto}</option>`).join('');
+        sel.value = (valores && valores[COLOR_DE_SELECTOR[id]]) || '';
       });
+    }
+
+    function mostrarAcciones() {
+      // Cada intento empieza con los tres colores sin asignar
+      llenarSelectores(null);
+      ocultarMensajeError();
       document.getElementById('panelAcciones').style.display = 'block';
       actualizarPanelColores();
     }
 
     function ocultarAcciones() {
       document.getElementById('panelAcciones').style.display = 'none';
+    }
+
+    // En carrera el panel sigue visible con las acciones asignadas, sin ARRANCAR ni CANCELAR.
+    // Si se intenta cambiar una, el servidor la rechaza y se muestra el mensaje de error
+    function actualizarPanelEnCarrera(data) {
+      let btnArrancar = document.getElementById('btnArrancar');
+      let btnCancelar = document.getElementById('btnCancelarAcc');
+      if (data.activo && data.colores) {
+        if (!panelEnCarrera) {
+          panelEnCarrera = true;
+          llenarSelectores(data.acciones);
+          document.getElementById('tituloAcciones').innerText = 'Acción para cada color (en carrera: no se pueden cambiar)';
+          btnArrancar.style.display = 'none';
+          btnCancelar.style.display = 'none';
+        }
+        document.getElementById('panelAcciones').style.display = 'block';
+      } else if (panelEnCarrera || data.activo) {
+        panelEnCarrera = false;
+        document.getElementById('tituloAcciones').innerText = 'Acción para cada color';
+        btnArrancar.style.display = '';
+        btnCancelar.style.display = '';
+        ocultarMensajeError();
+        ocultarAcciones();
+      }
+    }
+
+    function mostrarMensajeError(texto) {
+      let caja = document.getElementById('msgError');
+      caja.innerText = '⛔ ' + texto;
+      caja.style.display = 'block';
+      clearTimeout(temporizadorError);
+      temporizadorError = setTimeout(ocultarMensajeError, 8000);
+    }
+
+    function ocultarMensajeError() {
+      document.getElementById('msgError').style.display = 'none';
+    }
+
+    function cambioAccion(idSelector, color) {
+      if (!estadoActivo) {
+        revisarAcciones();
+        return;
+      }
+      // Carrito en movimiento: se envía el cambio para que el servidor lo rechace y devuelva el error
+      let sel = document.getElementById(idSelector);
+      fetch(`/actualizar?${idSelector}=${sel.value}`, { method: 'POST' })
+        .then(res => res.ok ? '' : res.text())
+        .then(error => {
+          if (error) mostrarMensajeError(error);
+          sel.value = accionesActuales[color] || '';  // La asignación vigente no cambia
+        });
     }
 
     function revisarAcciones() {

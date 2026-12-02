@@ -12,6 +12,8 @@ Estado del proyecto al cierre de la sesión del 04/11/2026 (versión Raspberry P
 | Giro de calibración | ❌ No completa el giro: a PWM 180 el carrito patina |
 | Sensores exteriores (polaridad) | ✅ Correctos tal como están: marca = lectura por **encima** del umbral. No tocar |
 | Wi-Fi: redes conocidas + hotspot | 🔧 Implementado y probado en simulación (`prueba_wifi.py`); falta probarlo en la Pi (sección 5) |
+| Conteo de segmentos rojo/verde/azul | 🔧 Implementado y probado en simulación (`conteoColores`, tarjeta en el dashboard); falta confirmar en pista que cuenta cada marca una sola vez |
+| Mensaje de error al cambiar color-acción en marcha | 🔧 Implementado y probado en simulación (HTTP 409 + recuadro rojo); falta probarlo en el dashboard con el carrito real |
 
 ---
 
@@ -120,6 +122,7 @@ python RaspberryPi5/pruebas/ejecutar_pruebas.py
 | `prueba_perfiles.py` | Perfiles de velocidad, PWM del giro de calibración y `frenoCurva` |
 | `prueba_polaridad.py` | Polaridad de los sensores exteriores |
 | `prueba_colores.py` | Acciones por color (detener 10 s, cambiar perfil, retroceder recto a velocidad normal) y que no se repita al detenerse sobre una marca |
+| `prueba_conteo.py` | Conteo de segmentos rojo, verde y azul (una cuenta por marca, reinicio al ARRANCAR) y rechazo de cambios color-acción con el carrito en marcha |
 | `prueba_referencias.py` | Clasificación por referencias y su guardado |
 | `prueba_margen.py` | Margen de error y confirmación de los colores |
 | `prueba_interruptor.py` | Botón de lectura de colores |

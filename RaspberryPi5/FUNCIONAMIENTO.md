@@ -326,6 +326,19 @@ Al terminar DETENER o RETROCEDER, el PID se reanuda con el error y la integral a
 
 Durante la acción, el estado del dashboard muestra **DETENIDO POR COLOR (10 s)** o **RETROCEDIENDO POR COLOR (3 s)**, y el recuadro de acciones muestra la asignación de la carrera y la última acción ejecutada. Las constantes `ACCION_*` y `COLOR_REARME` están al principio de `cerebro.py`.
 
+#### Conteo de segmentos de color
+
+`conteoColores` (`{"ROJO": n, "VERDE": n, "AZUL": n}`) cuenta los segmentos encontrados en la carrera y el dashboard lo muestra en la tarjeta **Segmentos de color encontrados**, que se refresca cada 500 ms.
+
+- Suma 1 en el mismo punto en que se bloquea el color (sección anterior): una marca suma **una sola vez**, aunque el carrito pare encima, la lectura se repita o parpadee en el borde. No suma si falta alguna condición para disparar (referencias, margen, confirmación, robot en marcha, lectura de colores activada).
+- Cuenta aunque la acción asignada sea `PERFIL`, `DETENER` o `RETROCEDER`, porque cuenta la marca y no la acción.
+- Tras **RETROCEDER**, si el sensor sale de la marca 0,5 s o más y vuelve a entrar, esa reentrada **suma otra vez** (la acción sí se ignora). Si la ve de nuevo antes de que pasen 0,5 s desde que terminó el retroceso, se considera la misma pasada y no suma.
+- Se pone a cero en cada **ARRANCAR** y se **conserva al PARAR**, para poder leerlo con el carrito detenido. No se guarda en `config.json`.
+
+#### Cambiar la asignación color-acción en marcha
+
+La relación color-acción solo se puede cambiar con el carrito detenido. Con el carrito en marcha el panel **Acción para cada color** sigue visible, con la asignación de la carrera y sin los botones ARRANCAR ni CANCELAR. Si se elige otra acción en un desplegable, la Pi **rechaza el cambio**: `actualizar()` devuelve un mensaje, el servidor responde **HTTP 409** con ese texto y el dashboard lo muestra en un recuadro rojo durante 8 s y devuelve el desplegable a la acción vigente. Cualquier parámetro `accionRojo`, `accionVerde` o `accionAzul` que difiera de la asignación actual se rechaza con el robot activo (también si llega junto a `activo=1`). Repetir la misma asignación no es un cambio y no da error.
+
 ---
 
 ## 6. Sensor de color
@@ -435,7 +448,7 @@ Se abre en `http://<IP-de-la-Pi>/`. Es el mismo panel que antes; consulta el est
 |---|---|---|
 | `/` | GET | Página del dashboard (`dashboard.html`) |
 | `/estado` | GET | JSON con sensores, color, estado, parámetros y diagnóstico |
-| `/actualizar` | POST | Cambia parámetros pasados como query string |
+| `/actualizar` | POST | Cambia parámetros pasados como query string. Responde `200 OK`, o `409` con el motivo si rechaza un cambio de la asignación color-acción con el robot en marcha |
 | `/wifi/conectar`, `/wifi/reintentar`, `/wifi/olvidar`, `/wifi/escanear` | POST | Órdenes de Wi-Fi, con los datos en el cuerpo (sección 14.5) |
 
 Parámetros de `/actualizar` (los mismos que antes):

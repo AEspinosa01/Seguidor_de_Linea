@@ -222,6 +222,9 @@ class Cerebro:
         self.ultimaVezColorBloqueado = 0.0
         self.colorIgnorarUnaVez = None       # Tras RETROCEDER, el carrito vuelve a pasar por la misma marca
         self.ultimaAccion = "NINGUNA"
+        # Segmentos de color encontrados en la carrera. Se ponen a cero en cada ARRANCAR y se
+        # conservan al PARAR para poder leerlos después
+        self.conteoColores = {color: 0 for color in COLORES_ACCION}
 
         self.error = 0
         self.ultimoError = 0
@@ -811,6 +814,9 @@ class Cerebro:
 
         self.colorBloqueado = color
         self.ultimaVezColorBloqueado = ahora
+        # Una marca encontrada = una vez por bloqueo, igual que la acción: parado encima o con la
+        # lectura parpadeando en el borde no suma de nuevo. Cuenta también al volver a pasar tras RETROCEDER
+        self.conteoColores[color] += 1
         if self.colorIgnorarUnaVez == color:
             # Es la marca que provocó el último retroceso: no repetir la acción al volver a pasar
             self.colorIgnorarUnaVez = None
@@ -872,6 +878,7 @@ class Cerebro:
                 "acciones": dict(self.accionesColor),
                 "accionEnCurso": self.accionColor,
                 "ultimaAccion": self.ultimaAccion,
+                "conteoColores": dict(self.conteoColores),
                 "perfilActivoRapido": self.perfilActivoRapido(),
                 "kp": self.Kp,
                 "ki": self.Ki,
@@ -905,8 +912,16 @@ class Cerebro:
             }
 
     def actualizar(self, args):
+        """Aplica los parámetros recibidos. Devuelve un mensaje de error si se rechazó algo, o None."""
         with self.lock:
             huboCambioParametros = False
+
+            # La relación color-acción solo se cambia con el carrito detenido
+            if self.robotActivo:
+                for color, clave in COLORES_ACCION.items():
+                    if clave in args and args[clave].strip().upper() != (self.accionesColor.get(color) or ""):
+                        return ("No se puede cambiar la relación color-acción mientras el carrito está en "
+                                "movimiento. Pulsa PARAR y vuelve a INICIAR.")
 
             if "activo" in args:
                 if aEntero(args["activo"]) == 1:
@@ -929,6 +944,7 @@ class Cerebro:
                         self.derivativa = 0
                         self.accionesColor = acciones
                         self.reiniciarAccionesColor()
+                        self.conteoColores = {color: 0 for color in COLORES_ACCION}
                         self.ultimaAccion = "NINGUNA"
                         self.robotActivo = True
                         self.calibracionValida = False
@@ -1026,6 +1042,7 @@ class Cerebro:
 
             if huboCambioParametros:
                 self.guardarParametros()
+        return None
 
 
 # =====================================================================
@@ -1152,8 +1169,11 @@ class ManejadorHTTP(BaseHTTPRequestHandler):
             self.responder(404, "text/plain", b"No encontrado")
             return
         args = {clave: valores[0] for clave, valores in parse_qs(partes.query, keep_blank_values=True).items()}
-        self.cerebro.actualizar(args)
-        self.responder(200, "text/plain", b"OK")
+        error = self.cerebro.actualizar(args)
+        if error:
+            self.responder(409, "text/plain; charset=utf-8", error.encode())
+        else:
+            self.responder(200, "text/plain", b"OK")
 
     def log_message(self, formato, *args):
         pass  # El dashboard consulta cada 500 ms: no llenar el log
