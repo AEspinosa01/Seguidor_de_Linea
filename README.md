@@ -478,7 +478,7 @@ Comportamientos de seguridad que conviene conocer:
 - Si se reinicia el ESP32 o se corta el enlace, el carrito **se detiene solo** (también si estaba calibrando o en una acción de color) y hay que repetir CALIBRAR → INICIAR → acciones → ARRANCAR. Si el ESP32 se reinició, el dashboard muestra un banner rojo con la causa.
 - Si la Pi deja de mandar órdenes, el ESP32 para los motores en 200 ms y pone el NeoPixel en **naranja**.
 - Con el enlace caído, **INICIAR no hace nada**.
-- Si el carrito pierde la línea, sigue corrigiendo hacia el último lado donde la vio; si no la recupera, pulsa **PARAR**.
+- Si el carrito pierde la línea, sigue corrigiendo hacia el último lado donde la vio. Si pasan más de `perdidaLinea` ms (1000 por defecto) sin que ningún sensor digital la vea, **se detiene solo** y el dashboard dice *Motivo de la última parada: PÉRDIDA DE LÍNEA*; hay que repetir CALIBRAR → INICIAR → ARRANCAR. No cuenta durante giros, pausas ni reversas.
 
 ### Parte 11. Apagar
 
