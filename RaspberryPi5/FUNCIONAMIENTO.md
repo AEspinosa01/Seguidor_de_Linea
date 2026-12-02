@@ -294,26 +294,43 @@ Los sensores exteriores son analógicos y su lectura cambia con la pista, la luz
 
 **Cómo se hace.** Con el carrito detenido y centrado sobre la línea, `iniciarCalibracion()` arranca una máquina de estados no bloqueante (como el giro) que avanza una vez por trama `S`:
 
-1. El carrito gira sobre sí mismo a `CALIB_VELOCIDAD`. Cada ciclo es: izquierda `CALIB_TRAMO` s, derecha 2·`CALIB_TRAMO` s e izquierda `CALIB_TRAMO` s, de modo que acaba donde empezó. Al girar a la izquierda el sensor exterior derecho cruza la línea, y al girar a la derecha el izquierdo.
+1. El carrito gira sobre sí mismo a `calibVelocidad` (PWM). Cada ciclo es: izquierda un tramo (`calibTramo` ms), derecha dos tramos e izquierda un tramo, de modo que acaba donde empezó. Si `calibKick` > 0, los primeros `calibKick` ms de cada tramo van a PWM 255 (golpe de arranque para vencer la inercia) y después a `calibVelocidad`. Al girar a la izquierda el sensor exterior derecho cruza la línea, y al girar a la derecha el izquierdo.
 2. En cada trama se guardan el mínimo y el máximo de cada sensor exterior.
 3. Al cerrar cada ciclo (carrito centrado) se evalúa la muestra:
    - Si se han hecho al menos `CALIB_CICLOS_MIN` ciclos y los **dos** sensores tienen un contraste (máximo − mínimo) de al menos `CALIB_CONTRASTE_MIN`, la calibración es **correcta**: el umbral de cada sensor pasa a ser el punto medio entre su mínimo y su máximo, y se habilita INICIAR.
    - Si se llega a `CALIB_CICLOS_MAX` ciclos sin ese contraste, la calibración **falla**: el carrito se para, se conservan los umbrales anteriores y el dashboard muestra el contraste obtenido. INICIAR sigue bloqueado.
+   - **Si el carrito patina** y no cruza la línea, pasados `CALIB_CICLOS_MIN` ciclos sin contraste el tramo **crece solo** (×`CALIB_CRECIMIENTO` = 1,3 por ciclo, hasta `CALIB_TRAMO_MAX_FACTOR` = 3 veces el tramo configurado). Si con el tramo configurado ya hay contraste, el giro es exactamente el de siempre: el crecimiento solo actúa cuando hace falta. En el peor caso (fallo) el giro dura unos 12 s.
+   - Cada calibración empieza con el tramo configurado, no con el agrandado de la anterior.
 4. PARAR, la pérdida del enlace o un reinicio del ESP32 cancelan la calibración.
 
 Durante la calibración el NeoPixel se pone **azul** y el dashboard muestra **CALIBRANDO SENSORES** con el mínimo y el máximo de cada sensor en vivo.
+
+Parámetros del dashboard (*Giro de calibración*, se guardan en `config.json`):
+
+| Parámetro | Rango | Por defecto | Significado |
+|---|---|---|---|
+| `calibVelocidad` | 100–255 | 180 | PWM de las ruedas al girar. 180 es el mínimo para vencer la inercia del carrito. No lo limita la `velocidadMax` del perfil, solo el ±255 del ESP32 |
+| `calibTramo` | 100–1500 ms | 300 | Tiempo girando desde el centro hacia un lado |
+| `calibKick` | 0–300 ms | 0 (off) | Golpe de arranque a PWM 255 al inicio de cada tramo, luego `calibVelocidad` |
 
 Constantes, al principio de `cerebro.py`:
 
 | Constante | Valor | Significado |
 |---|---|---|
-| `CALIB_VELOCIDAD` | 180 | PWM de las ruedas al girar. Es el mínimo para vencer la inercia del carrito. No lo limita la `velocidadMax` del perfil, solo el ±255 del ESP32 |
-| `CALIB_TRAMO` | 0,30 s | Tiempo girando desde el centro hacia un lado |
 | `CALIB_CICLOS_MIN` | 2 | Ciclos mínimos antes de aceptar la muestra |
 | `CALIB_CICLOS_MAX` | 6 | Ciclos tras los que la calibración falla |
 | `CALIB_CONTRASTE_MIN` | 600 | Diferencia mínima máximo − mínimo de cada sensor (cuentas del ADC) |
+| `CALIB_CRECIMIENTO` | 1,3 | Factor con el que crece el tramo por ciclo cuando falta contraste |
+| `CALIB_TRAMO_MAX_FACTOR` | 3 | El tramo nunca pasa de este múltiplo de `calibTramo` |
 
-**Ajuste de `CALIB_TRAMO`.** El giro de cada lado debe ser lo bastante amplio para que el sensor exterior del lado contrario pase por encima de la línea. Si la calibración falla por poco contraste en un sensor, sube `CALIB_TRAMO` (o `CALIB_VELOCIDAD`). Si el carrito gira demasiado y se pierde, bájalo. Tras editar `cerebro.py`, reinicia el servicio (`sudo systemctl restart seguidor`).
+(`CALIB_VELOCIDAD` y `CALIB_TRAMO` siguen existiendo, pero son solo los valores por defecto de `calibVelocidad` y `calibTramo`.)
+
+**Cómo ajustar el giro en pista.** El dashboard muestra, en el recuadro de calibración, *Último giro de calibración*: ciclos usados, tramo final y contraste de cada sensor. Con eso:
+- **Termina en 2 ciclos con el tramo configurado**: el giro es suficiente, no toques nada.
+- **Necesita más ciclos o el tramo final es mayor que el configurado**: el carrito patina. Sube `calibTramo` hasta el valor final que vio, o prueba `calibKick` 80–100 ms con `calibVelocidad` más baja (140–160) para que arranque fuerte y luego no patine.
+- **Falla siempre**: sube `calibTramo`, mira que el carrito esté centrado en la línea y revisa que los sensores exteriores lean distinto sobre la línea y sobre el fondo.
+- **Gira demasiado y se pierde**: baja `calibTramo`.
+Los cambios del dashboard valen al momento, sin reiniciar el servicio.
 
 Los umbrales calibrados no se guardan en `config.json`: tras reiniciar la Pi hay que calibrar de nuevo, como antes de cualquier intento.
 
@@ -487,6 +504,7 @@ Parámetros de `/actualizar` (los mismos que antes):
 | `intervaloColor` | Milisegundos entre lecturas del sensor de color (20–500); se envía al ESP32 con `I,<ms>` | Sí |
 | `frenoCurva` | Perfil rápido: PWM que se resta a la base por cada unidad de \|error\| (0–100; 0 = desactivado). No baja de la base del perfil normal | Sí |
 | `perdidaLinea` | Milisegundos sin ver la línea tras los que el carrito se detiene (0–5000; 0 = desactivado, sección 5.0) | Sí |
+| `calibVelocidad`, `calibTramo`, `calibKick` | Giro de calibración: PWM (100–255), ms por tramo (100–1500) y ms de golpe de arranque a PWM 255 (0–300; 0 = off). Sección 5.5 | Sí |
 | `guardarColor` | Guarda la lectura actual (promedio de 0,5 s) como referencia: `FONDO`, `LINEA`, `ROJO`, `VERDE` o `AZUL`. Solo con el robot detenido | Sí |
 | `borrarColores` (1) | Borra las referencias de color. Solo con el robot detenido | Sí |
 | `accionRojo`, `accionVerde`, `accionAzul` | Acción de cada color para la carrera que arranca: `PERFIL`, `DETENER` o `RETROCEDER`. Solo se leen junto con `activo=1` | No |
@@ -504,7 +522,7 @@ Parámetros de `/actualizar` (los mismos que antes):
 
 Los valores fuera de rango se recortan igual que antes: `umbral` 0–4095, `vBase`, `vMax`, `vBaseRapida` y `vMaxRapida` 0–255, `balance` -100 a 100, `fPwm` 100–40000 Hz y los brillos 0–255. Kp, Ki y Kd no tienen límite. Un valor **vacío o sin número al principio se rechaza entero** (respuesta `409` con los parámetros afectados, sin aplicar ni guardar nada); antes valía 0 y un campo vacío del dashboard dejaba `kp` o `vBase` en 0 guardado. Un texto que empieza con un número se lee como hacía `toInt()` / `toFloat()` (`2.5abc` vale 2,5).
 
-`/estado` devuelve los mismos campos que antes más `enlace`, `girando`, `tcs`, `tramasMalasPi`, `tramasMalasESP` y `uptimePi`, y los de la calibración: `calibrando`, `calibrado` (hay una calibración correcta sin usar), `resultadoCalib`, `calib` (`minIzq`, `maxIzq`, `minDer`, `maxDer`), `umbralIzq` y `umbralDer` (umbrales en uso); y los de las acciones por color: `acciones` (acción de cada color en la carrera), `accionEnCurso` (`DETENER`, `RETROCEDER` o `null`), `ultimaAccion` y `perfilActivoRapido` (perfil en uso, incluido el cambio por color); y `coloresRef` (referencias guardadas), `clasificacionPorReferencias`, `colores`, `margenColor`, `confirmColor`, `colorMasParecido` y `desvioColor` (desvío en % de la última lectura respecto a ese color). `perdidaLinea`, `motivoParada` y `enlaceStats` se describen en las secciones 5.0 y 4.3. `uptime` y `causaRst` son los del ESP32. El campo `wifi` se describe en la sección 14.5.
+`/estado` devuelve los mismos campos que antes más `enlace`, `girando`, `tcs`, `tramasMalasPi`, `tramasMalasESP` y `uptimePi`, y los de la calibración: `calibrando`, `calibrado` (hay una calibración correcta sin usar), `resultadoCalib`, `calib` (`minIzq`, `maxIzq`, `minDer`, `maxDer`), `umbralIzq` y `umbralDer` (umbrales en uso); y los de las acciones por color: `acciones` (acción de cada color en la carrera), `accionEnCurso` (`DETENER`, `RETROCEDER` o `null`), `ultimaAccion` y `perfilActivoRapido` (perfil en uso, incluido el cambio por color); y `coloresRef` (referencias guardadas), `clasificacionPorReferencias`, `colores`, `margenColor`, `confirmColor`, `colorMasParecido` y `desvioColor` (desvío en % de la última lectura respecto a ese color). `perdidaLinea`, `motivoParada` y `enlaceStats` se describen en las secciones 5.0 y 4.3; `calibVelocidad`, `calibTramo`, `calibKick` y `calibDetalle` (resumen del último giro de calibración) en la 5.5. `uptime` y `causaRst` son los del ESP32. El campo `wifi` se describe en la sección 14.5.
 
 ---
 
@@ -537,6 +555,9 @@ Valores por defecto (primer arranque o archivo borrado), los mismos que tenía l
 | `intervaloColor` | 100 (ms) |
 | `frenoCurva` | 0 (desactivado) |
 | `perdidaLinea` | 1000 (ms; 0 = desactivado) |
+| `calibVelocidad` | 180 |
+| `calibTramo` | 300 (ms) |
+| `calibKick` | 0 (ms; desactivado) |
 
 Los parámetros que había guardados en la NVS del ESP32 **no se migran solos**. Si tenías un ajuste fino, cópialo desde el dashboard antiguo antes de reprogramar el ESP32, o escríbelo en el dashboard nuevo.
 

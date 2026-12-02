@@ -402,7 +402,7 @@ Los sensores exteriores se calibran solos, y hay que hacerlo **antes de cada int
 2. Pulsa **CALIBRAR SENSORES EXTERIORES**. El NeoPixel se pone **azul** y el estado dice **CALIBRANDO SENSORES**: el carrito gira a izquierda y derecha unas pocas veces (unos 2–3 s) y vuelve a donde empezó.
 3. Al terminar, el recuadro de calibración muestra el mínimo, el máximo y el umbral de cada sensor:
    - **OK (lista para INICIAR)**: correcto.
-   - **FALLÓ: poco contraste (izq X, der Y…)**: algún sensor no vio bien la línea. Comprueba que el carrito estaba centrado sobre la línea y repite. Si falla siempre en el mismo sensor, el giro es demasiado corto: sube `CALIB_TRAMO` en `cerebro.py` (ver [`FUNCIONAMIENTO.md`, sección 5.5](RaspberryPi5/FUNCIONAMIENTO.md#55-calibración-de-los-sensores-exteriores)) y reinicia el servicio con `sudo systemctl restart seguidor`.
+   - **FALLÓ: poco contraste (izq X, der Y…)**: algún sensor no vio bien la línea. Comprueba que el carrito estaba centrado sobre la línea y repite. Si falla siempre en el mismo sensor, el giro es demasiado corto: sube **Tramo hacia cada lado** en *Giro de calibración* del dashboard (ver [`FUNCIONAMIENTO.md`, sección 5.5](RaspberryPi5/FUNCIONAMIENTO.md#55-calibración-de-los-sensores-exteriores)); no hace falta reiniciar. Si el carrito patina, el giro se agranda solo, y *Último giro de calibración* te dice cuánto necesitó.
 4. Comprueba que los recuadros **MEM. IZQ** y **MEM. DER** se iluminan al pasar sobre una marca de bifurcación.
 
 El campo **Umbral manual** solo se usa mientras no hay ninguna calibración (por ejemplo, justo después de encender).
@@ -592,6 +592,9 @@ arduino-cli upload  --fqbn esp32:esp32:esp32s3 -p <COMx> ESP32_S3_Esclavo
 | `intervaloColor` | 20–500 ms | 100 | Tiempo entre lecturas del sensor de color (menos = detecta antes). Se envía al ESP32 con `I,<ms>` |
 | `frenoCurva` | 0–100 | 0 | Perfil rápido: PWM que se resta a la base por cada unidad de \|error\| (0 = desactivado). No baja de la base del perfil normal |
 | `perdidaLinea` | 0–5000 ms | 1000 | Ms sin que ningún IR digital vea la línea tras los que el carrito se detiene (0 = desactivado). No cuenta en giros, pausa por color ni reversa |
+| `calibVelocidad` | 100–255 | 180 | PWM del giro de calibración |
+| `calibTramo` | 100–1500 ms | 300 | Tiempo girando hacia cada lado en la calibración. Si el carrito patina, el tramo crece solo hasta 3 veces este valor |
+| `calibKick` | 0–300 ms | 0 | Golpe de arranque a PWM 255 al inicio de cada tramo del giro (0 = desactivado) |
 | `guardarColor` | `FONDO`, `LINEA`, `ROJO`, `VERDE`, `AZUL` | — | Guarda la lectura actual como referencia de esa superficie (solo detenido) |
 | `borrarColores` | 1 | — | Borra las referencias de color (solo detenido) |
 

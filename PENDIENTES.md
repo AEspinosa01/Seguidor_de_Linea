@@ -9,7 +9,7 @@ Estado del proyecto al 02/12/2026 (versión Raspberry Pi 5 + ESP32-S3; el resto 
 | Reversa | 🔧 Recta, sin PID, siempre a la velocidad base del perfil normal; falta confirmar en pista que mantiene la línea |
 | Control en perfil rápido | 🔧 Se pierde algo de control; `frenoCurva` (0 = off) listo para ajustar en pista |
 | Pausa por color | ✅ Pasó de 5 s a 10 s, como pide el enunciado |
-| Giro de calibración | ❌ No completa el giro: a PWM 180 el carrito patina |
+| Giro de calibración | 🔧 Actualización 2: velocidad, tramo y golpe de arranque ajustables desde el dashboard, y el giro se agranda solo si el carrito patina; probada en simulación, falta probarla en pista (sección 0b) |
 | Sensores exteriores (polaridad) | ✅ Correctos tal como están: marca = lectura por **encima** del umbral. No tocar |
 | Wi-Fi: redes conocidas + hotspot | 🔧 Implementado y probado en simulación (`prueba_wifi.py`); falta probarlo en la Pi (sección 5) |
 | Conteo de segmentos rojo/verde/azul | 🔧 Implementado y probado en simulación (`conteoColores`, tarjeta en el dashboard); falta confirmar en pista que cuenta cada marca una sola vez |
@@ -21,7 +21,7 @@ Estado del proyecto al 02/12/2026 (versión Raspberry Pi 5 + ESP32-S3; el resto 
 
 ## 0. Actualización 1: probar en pista
 
-Solo cambia la Pi (`cerebro.py`, `dashboard.html`): **no hay que reprogramar el ESP32**. Copiar con `scp cerebro.py dashboard.html <usuario>@seguidor.local:seguidor/` y reiniciar el servicio (`sudo systemctl restart seguidor`). Para volver atrás, `git checkout` de esos dos archivos y copiarlos de nuevo.
+Solo cambia la Pi (`cerebro.py`, `dashboard.html`): **no hay que reprogramar el ESP32**. En la Pi (rama `actualizacion-1-seguridad`): `cd ~/Seguidor_de_Linea && git pull` y `sudo systemctl restart seguidor`. Para volver atrás: `git checkout main` y reiniciar el servicio.
 
 Qué cambió en el comportamiento del carrito: **solo la parada por pérdida de línea** (por defecto 1000 ms; el resto es diagnóstico y robustez).
 
@@ -32,6 +32,22 @@ Comprobar, en este orden:
 4. **Motivo de parada.** PARAR debe dejar *PARAR MANUAL*; arrancar de nuevo lo limpia a *NINGUNO*.
 5. **Telemetría.** Tras una vuelta, mirar el banner superior: lo esperado son 0 o muy pocas `tardías` y 0 `muy tardías`. **Anotar los números**: sirven para el informe y para decidir si el failsafe de 200 ms del ESP32 puede bajar.
 6. **Guardar ajustes.** Borrar un campo del dashboard y pulsar *Guardar*: debe salir `Rechazado: Valor no numérico en: ...` y los valores no deben cambiar.
+
+---
+
+## 0b. Actualización 2: probar el giro de calibración en pista
+
+Rama `actualizacion-2-calibracion` (incluye la actualización 1; **probar primero la sección 0**). Solo cambia la Pi, sin reprogramar el ESP32. En la Pi: `cd ~/Seguidor_de_Linea && git fetch origin && git checkout actualizacion-2-calibracion && git pull` y `sudo systemctl restart seguidor`. Para volver atrás: `git checkout actualizacion-1-seguridad` y reiniciar.
+
+Con los valores por defecto (180 PWM, 300 ms, golpe 0) el giro es **idéntico al de antes** mientras el carrito consiga contraste; solo se agranda cuando falta.
+
+1. **Calibrar como siempre** y mirar *Último giro de calibración* en el recuadro de calibración. Anota: ciclos, tramo final y contraste izq/der.
+   - Si termina en **2 ciclos y 300 ms**: el giro ya bastaba y no pasó nada nuevo.
+   - Si sale **más ciclos o un tramo mayor que 300 ms**: el carrito patinaba y se agrandó solo. Mejor aún: anota ese tramo final.
+2. **Sube `calibTramo`** al tramo final que anotaste, para que la próxima calibración termine en 2 ciclos sin agrandar. Guarda ajustes (no hace falta reiniciar).
+3. **Prueba el golpe de arranque**: `calibKick` 80–100 y `calibVelocidad` 150 (o 160). Calibra varias veces y compara si patina menos (menos ciclos, calibración más corta, el carrito acaba centrado donde empezó).
+4. **Observa dónde acaba el carrito** después de la calibración: debe quedar centrado sobre la línea. Si queda girado, el giro de la izquierda y el de la derecha no son simétricos (patinaje distinto) y hay que ajustar velocidad o golpe.
+5. **Repite 5 calibraciones seguidas** con tus mejores valores: todas deben salir OK. Anota los valores finales para el informe.
 
 ---
 
@@ -75,21 +91,17 @@ Con esos números se puede repetir el análisis de `RaspberryPi5/pruebas/analisi
 
 ## 2. Giro de calibración: el carrito patina y no completa el giro
 
-**Síntoma.** El giro de calibración (sección 5.5 de `FUNCIONAMIENTO.md`) no llega a la amplitud prevista: a PWM 180 las ruedas patinan sobre la superficie.
+**Síntoma.** El giro de calibración (sección 5.5 de `FUNCIONAMIENTO.md`) no llegaba a la amplitud prevista: a PWM 180 las ruedas patinan sobre la superficie.
 
-**Cómo funciona ahora.** El giro va **por tiempo**, no por posición:
-- `CALIB_VELOCIDAD = 180`: es el mínimo para vencer la inercia del carrito.
-- `CALIB_TRAMO = 0.30` s por lado; cada ciclo es izquierda 1 tramo, derecha 2 tramos e izquierda 1 tramo.
-- `CALIB_CICLOS_MIN = 2`, `CALIB_CICLOS_MAX = 6` y `CALIB_CONTRASTE_MIN = 600`.
+**Hecho en la actualización 2 (02/12/2026), falta probarlo en pista (sección 0b):**
+- `calibVelocidad`, `calibTramo` y `calibKick` (golpe de arranque a PWM 255) se ajustan desde el dashboard, sin editar `cerebro.py` ni reiniciar.
+- Si pasados `CALIB_CICLOS_MIN` ciclos aún no hay contraste, el tramo crece solo (×1,3 por ciclo, hasta 3 veces el configurado).
+- El dashboard muestra *Último giro de calibración*: ciclos, tramo final y contraste, para saber qué valor dejar.
 
-Si el carrito patina, gira menos de lo que debería en ese tiempo, los sensores exteriores no llegan a cruzar la línea y la calibración se queda corta.
-
-**Ideas por probar:**
-- **Arranque fuerte y luego más suave**: 180 durante unos 100 ms para vencer la inercia y luego bajar (por ejemplo, a 120–140) para que las ruedas no patinen.
+**Sigue pendiente, si lo anterior no basta:**
 - **Girar hasta ver la línea en lugar de por tiempo**: cada lado gira hasta que el sensor exterior del lado contrario cruza la línea (sube y baja su lectura), con un tiempo máximo de seguridad. Así el resultado no depende de cuánto patine.
-- **Alargar `CALIB_TRAMO`** para compensar el patinaje. Es lo más rápido, pero depende de la superficie.
-- **Llevar `CALIB_VELOCIDAD` y `CALIB_TRAMO` al dashboard**, para ajustarlos sin editar `cerebro.py` ni reiniciar el servicio.
 - **Mejorar el agarre**: neumáticos o ruedas, reparto de peso, limpieza de la pista.
+- **Giroscopio** (hardware opcional): giro por ángulo en vez de por tiempo.
 
 ---
 
@@ -130,14 +142,14 @@ Si algo falla, el log está en `journalctl -u seguidor -n 50` (líneas `-> Wi-Fi
 
 Se harán de una en una (o en grupos pequeños), probando el carrito después de cada una. Orden propuesto:
 
-**Actualización 2: banda muerta y arranque (ESP32 + Pi).** Ataca de una vez el patinaje de la calibración, la reversa que no arranca y la inercia.
-- Arranque fuerte (180–200 PWM unos 80–100 ms) al ARRANCAR, tras la pausa por color, tras la reversa y en el giro de calibración, y luego bajar.
+**Actualización 3: banda muerta y arranque (ESP32 + Pi).** Ataca la reversa que no arranca y la inercia en la conducción (el giro de calibración ya tiene su golpe de arranque en la actualización 2).
+- Arranque fuerte (180–200 PWM unos 80–100 ms) al ARRANCAR, tras la pausa por color y tras la reversa, y luego bajar.
 - Compensar la banda muerta: mapear 1–255 a [banda muerta, 255].
 - Probar decaimiento lento en el MX1508 (un pin fijo en alto y el otro con PWM invertido) en el esclavo.
 - Frenar de verdad (ambos pines en alto) en la pausa de 10 s y en `PARADA` del giro, en vez de dejar rodar las ruedas.
 - Velocidad y tiempos propios para el giro de bifurcación (hoy dependen del perfil activo).
 
-**Actualización 3: registro de datos.** CSV en la Pi con S, error, M, color y hora, descargable desde el dashboard. Sirve para los falsos de color, para afinar el PID y para las gráficas del informe.
+**Actualización 4: registro de datos.** CSV en la Pi con S, error, M, color y hora, descargable desde el dashboard. Sirve para los falsos de color, para afinar el PID y para las gráficas del informe.
 
 **Más adelante:**
 - Failsafe del ESP32 de 200 ms a 80–100 ms, según la telemetría de la actualización 1.
@@ -171,6 +183,7 @@ python RaspberryPi5/pruebas/ejecutar_pruebas.py
 | `prueba_margen.py` | Margen de error y confirmación de los colores |
 | `prueba_interruptor.py` | Botón de lectura de colores |
 | `prueba_wifi.py` | Wi-Fi: hotspot sin red conocida, conectar (bien y con clave errónea), reintentos, bloqueo con el carrito en marcha |
+| `prueba_calib_ajustable.py` | Giro de calibración ajustable: velocidad, tramo, golpe de arranque, límites, persistencia y que el giro se agrande solo cuando el carrito patina |
 | `prueba_seguridad.py` | Parada por pérdida de línea (y que no cuente en giros, pausa y reversa), motivo de parada, guardado fuera del lock, rechazo de valores vacíos y telemetría del enlace |
 
 En `RaspberryPi5/pruebas/analisis/` hay dos análisis que se ejecutan a mano y miden el comportamiento del clasificador ante el ruido:
