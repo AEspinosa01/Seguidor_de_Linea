@@ -106,6 +106,7 @@ PARAMETROS_POR_DEFECTO = {
     "confirmColor": 2,   # Lecturas seguidas del mismo color para disparar su acción
     "intervaloColor": 100,  # ms entre lecturas del sensor de color (menos = detecta antes)
     "frenoCurva": 0,        # Perfil rápido: PWM que se resta a la base por cada unidad de |error|
+    "perdidaLinea": 1000,   # ms sin ver la línea (ningún sensor digital) tras los que el carrito se detiene; 0 = off
     "colores": True,     # Lectura de colores activada: los colores disparan sus acciones
     # Wi-Fi (solo se editan en config.json; ver FUNCIONAMIENTO.md, sección 14)
     "wifiHotspotSsid": "Seguidor-Config",  # Red que crea la Pi si no encuentra ninguna conocida
@@ -113,6 +114,18 @@ PARAMETROS_POR_DEFECTO = {
     "wifiEsperaInicial": 45,               # s esperando una red conocida al arrancar antes del hotspot
     "wifiReintento": 120,                  # s entre reintentos de las redes conocidas con el hotspot arriba
 }
+
+
+# Parámetros de /actualizar que deben traer un número: un valor vacío o con letras se rechaza
+# entero en lugar de guardarse como 0 (un campo vacío del dashboard dejaría kp = 0 o vBase = 0)
+CLAVES_ENTERAS = ("umbral", "vBase", "vMax", "vBaseRapida", "vMaxRapida", "balance", "fPwm", "bNeo", "bTCS",
+                  "margenColor", "confirmColor", "intervaloColor", "frenoCurva", "perdidaLinea",
+                  "activo", "calibrar", "giros", "rapido", "colores", "borrarColores")
+CLAVES_REALES = ("kp", "ki", "kd")
+
+# --- TELEMETRÍA DEL ENLACE (intervalo entre tramas S; el ESP32 las manda cada 10 ms) ---
+TRAMA_TARDIA     = 0.015  # s entre dos tramas S a partir de los cuales se cuenta como "tarde"
+TRAMA_MUY_TARDIA = 0.050  # s a partir de los cuales se cuenta además como "muy tarde"
 
 
 def constrain(valor, minimo, maximo):
@@ -243,6 +256,9 @@ class Cerebro:
         self.confirmColor = 2
         self.intervaloColor = 100
         self.frenoCurva = 0
+        self.tiempoPerdidaLinea = 1000  # ms sin línea para detenerse (0 = desactivado)
+        self.inicioPerdidaLinea = None  # Instante desde el que ningún sensor digital ve la línea
+        self.motivoParada = "NINGUNO"   # Por qué se detuvo el carrito la última vez (se limpia al ARRANCAR)
         self.coloresHabilitados = True  # Desactivada: el sensor se sigue leyendo pero no dispara acciones
         self.colorMasParecido = None  # Diagnóstico: color de acción más cercano a la última lectura
         self.desvioColor = None       # y su desvío máximo en % (el canal que más se aleja)
@@ -263,6 +279,13 @@ class Cerebro:
         self.erroresESP = 0       # Tramas malas que recibió el ESP32
         self.tramasErroneas = 0   # Tramas malas que recibió la Pi
         self.comandosPendientes = []
+        self.reiniciarEstadisticasEnlace()
+
+        # Guardado de config.json: se escribe fuera de self.lock (el disco puede tardar), así que
+        # tiene su propio lock y un número de versión para que un guardado viejo no pise a uno nuevo
+        self.lockArchivo = threading.Lock()
+        self.versionParametros = 0
+        self.ultimaVersionEscrita = 0
 
         # --- WI-FI ---
         self.wifi = None  # GestorWifi (lo crea main(); None en las pruebas o con --sin-wifi)
@@ -310,6 +333,7 @@ class Cerebro:
         self.confirmColor = leer("confirmColor", int)
         self.intervaloColor = constrain(leer("intervaloColor", int), 20, 500)
         self.frenoCurva = constrain(leer("frenoCurva", int), 0, 100)
+        self.tiempoPerdidaLinea = constrain(leer("perdidaLinea", int), 0, 5000)
         self.coloresHabilitados = leer("colores", bool)
         self.wifiHotspotSsid = str(leer("wifiHotspotSsid", str)).strip()[:32] or PARAMETROS_POR_DEFECTO["wifiHotspotSsid"]
         self.wifiHotspotClave = leer("wifiHotspotClave", str)
@@ -335,6 +359,15 @@ class Cerebro:
                         pass
 
     def guardarParametros(self):
+        """Guarda los parámetros desde fuera del lock. Dentro de actualizar() se usa
+        instantaneaParametros() con el lock tomado y escribirParametros() ya sin él."""
+        with self.lock:
+            instantanea = self.instantaneaParametros()
+        self.escribirParametros(instantanea)
+
+    def instantaneaParametros(self):
+        """Copia de los parámetros a guardar. Se llama con self.lock tomado; es rápida (sin disco)."""
+        self.versionParametros += 1
         datos = {
             "kp": self.Kp,
             "ki": self.Ki,
@@ -356,20 +389,31 @@ class Cerebro:
             "confirmColor": self.confirmColor,
             "intervaloColor": self.intervaloColor,
             "frenoCurva": self.frenoCurva,
+            "perdidaLinea": self.tiempoPerdidaLinea,
             "colores": self.coloresHabilitados,
             "wifiHotspotSsid": self.wifiHotspotSsid,
             "wifiHotspotClave": self.wifiHotspotClave,
             "wifiEsperaInicial": self.wifiEsperaInicial,
             "wifiReintento": self.wifiReintento,
         }
-        # Escritura atómica: un corte de corriente no deja el archivo a medias
-        temporal = self.archivoConfig + ".tmp"
-        try:
-            with open(temporal, "w", encoding="utf-8") as f:
-                json.dump(datos, f, indent=2)
-            os.replace(temporal, self.archivoConfig)
-        except OSError as e:
-            print(f"! No se pudo guardar {self.archivoConfig}: {e}")
+        return self.versionParametros, datos
+
+    def escribirParametros(self, instantanea):
+        """Escribe una instantánea en config.json. No debe llamarse con self.lock tomado:
+        una escritura lenta en la tarjeta SD retrasaría las órdenes de motor."""
+        version, datos = instantanea
+        with self.lockArchivo:
+            if version <= self.ultimaVersionEscrita:
+                return  # Ya se escribió una más nueva
+            # Escritura atómica: un corte de corriente no deja el archivo a medias
+            temporal = self.archivoConfig + ".tmp"
+            try:
+                with open(temporal, "w", encoding="utf-8") as f:
+                    json.dump(datos, f, indent=2)
+                os.replace(temporal, self.archivoConfig)
+                self.ultimaVersionEscrita = version
+            except OSError as e:
+                print(f"! No se pudo guardar {self.archivoConfig}: {e}")
 
     def configWifi(self):
         return {
@@ -421,8 +465,12 @@ class Cerebro:
         self.encolar(f"I,{self.intervaloColor}")
         self.actualizarLEDEstado()
 
-    def detenerRobot(self):
+    def detenerRobot(self, motivo=None):
+        """Detiene el carrito. Con motivo, queda anotado por qué (solo si estaba en marcha)."""
+        if motivo and self.robotActivo:
+            self.motivoParada = motivo
         self.robotActivo = False
+        self.inicioPerdidaLinea = None
         self.faseGiro = None
         self.cancelarCalibracion()
         self.reiniciarAccionesColor()
@@ -430,6 +478,49 @@ class Cerebro:
 
     def enlaceListo(self):
         return self.esp32Detectado and self.ultimaTramaSensores is not None
+
+    # -----------------------------------------------------------------
+    # Telemetría del enlace: sirve para saber si la Pi responde a tiempo (el ESP32 manda
+    # una trama S cada 10 ms y espera una orden M por cada una)
+    # -----------------------------------------------------------------
+
+    def reiniciarEstadisticasEnlace(self):
+        self.statTramasS = 0
+        self.statIntervaloMax = 0.0
+        self.statTardias = 0
+        self.statMuyTardias = 0
+        self.statLatenciaMax = 0.0
+        self.statLatenciaSuma = 0.0
+        self.statLatenciaN = 0
+
+    def registrarTramaS(self, ahora):
+        """Cuenta una trama S y mide el tiempo desde la anterior (se llama antes de actualizar ultimaTramaSensores)."""
+        self.statTramasS += 1
+        if self.ultimaTramaSensores is None:
+            return
+        intervalo = ahora - self.ultimaTramaSensores
+        self.statIntervaloMax = max(self.statIntervaloMax, intervalo)
+        if intervalo > TRAMA_TARDIA:
+            self.statTardias += 1
+        if intervalo > TRAMA_MUY_TARDIA:
+            self.statMuyTardias += 1
+
+    def registrarLatencia(self, segundos):
+        """Tiempo desde que se leyó una trama S hasta que su orden M está lista para escribirse."""
+        self.statLatenciaMax = max(self.statLatenciaMax, segundos)
+        self.statLatenciaSuma += segundos
+        self.statLatenciaN += 1
+
+    def estadisticasEnlace(self):
+        media = self.statLatenciaSuma / self.statLatenciaN if self.statLatenciaN else 0.0
+        return {
+            "tramasS": self.statTramasS,
+            "tardias": self.statTardias,
+            "muyTardias": self.statMuyTardias,
+            "intervaloMaxMs": round(self.statIntervaloMax * 1000, 1),
+            "latenciaMaxMs": round(self.statLatenciaMax * 1000, 1),
+            "latenciaMediaMs": round(media * 1000, 2),
+        }
 
     # -----------------------------------------------------------------
     # Tramas que llegan del ESP32
@@ -463,6 +554,7 @@ class Cerebro:
             if len(campos) != 8:
                 raise ValueError(cuerpo)
             self.lecturasIR = [int(c) for c in campos[1:]]
+            self.registrarTramaS(ahora)
             self.ultimaTramaSensores = ahora
             return self.pasoControl(ahora)
 
@@ -486,8 +578,11 @@ class Cerebro:
                 print(f"! REINICIO DEL ESP32 DETECTADO: {campos[4]}")
             if reinicio or not self.esp32Detectado:
                 # (Re)conexión: el robot siempre arranca detenido y el ESP32 recibe la configuración
+                if self.robotActivo:
+                    self.motivoParada = "REINICIO DEL ESP32"
                 self.esp32Detectado = True
                 self.robotActivo = False
+                self.inicioPerdidaLinea = None
                 self.faseGiro = None
                 self.cancelarCalibracion()
                 self.reiniciarAccionesColor()
@@ -505,14 +600,17 @@ class Cerebro:
         if self.ultimaTramaSensores is not None and ahora - self.ultimaTramaSensores > TIMEOUT_ENLACE:
             self.ultimaTramaSensores = None
             self.esp32Detectado = False  # Al volver se reenvía la configuración
-            self.detenerRobot()
+            self.detenerRobot("ENLACE CON EL ESP32 PERDIDO (sin tramas de sensores)")
             print("! Enlace con el ESP32 perdido: robot detenido.")
 
     def enlacePerdido(self):
         self.ultimaTramaSensores = None
         self.esp32Detectado = False
         self.comandosPendientes.clear()
+        if self.robotActivo:
+            self.motivoParada = "ERROR DEL PUERTO SERIE"
         self.robotActivo = False
+        self.inicioPerdidaLinea = None
         self.faseGiro = None
         self.cancelarCalibracion()
         self.reiniciarAccionesColor()
@@ -523,6 +621,7 @@ class Cerebro:
             self.vigilarEnlace(ahora)
             salida = b""
             if motores is not None:
+                self.registrarLatencia(time.monotonic() - ahora)
                 salida += armarTrama("M,%d,%d" % motores)
             salida += b"".join(self.comandosPendientes)
             self.comandosPendientes.clear()
@@ -542,13 +641,19 @@ class Cerebro:
             self.faseGiro = None
             return self.moverMotores(0, 0)
 
+        # El tiempo sin línea solo cuenta siguiendo la línea: ni en giros ni en acciones por color
         if self.faseGiro is not None:
+            self.inicioPerdidaLinea = None
             return self.avanzarGiro(irCentro, ahora)
 
         if self.accionColor is not None:
+            self.inicioPerdidaLinea = None
             motores = self.avanzarAccionColor(ahora)
             if motores is not None:
                 return motores
+
+        if self.vigilarPerdidaLinea(irLatIzq + irCentIzq + irCentro + irCentDer + irLatDer, ahora):
+            return self.moverMotores(0, 0)
 
         # Sobre la marca, los sensores exteriores leen por ENCIMA del umbral
         umbralIzq, umbralDer = self.umbralesExteriores()
@@ -577,6 +682,20 @@ class Cerebro:
         velDer = int(baseDer - self.correccionPID)
 
         return self.moverMotores(velIzq, velDer)
+
+    def vigilarPerdidaLinea(self, activos, ahora):
+        """Detiene el carrito si lleva tiempoPerdidaLinea ms sin que ningún sensor digital vea la
+        línea (se salió de la pista). Devuelve True si acaba de detenerlo. 0 = desactivado."""
+        if activos > 0:
+            self.inicioPerdidaLinea = None
+            return False
+        if self.inicioPerdidaLinea is None:
+            self.inicioPerdidaLinea = ahora
+        if self.tiempoPerdidaLinea > 0 and (ahora - self.inicioPerdidaLinea) * 1000 >= self.tiempoPerdidaLinea:
+            print(f"! Línea perdida durante {self.tiempoPerdidaLinea} ms: robot detenido.")
+            self.detenerRobot(f"PÉRDIDA DE LÍNEA (más de {self.tiempoPerdidaLinea} ms sin verla)")
+            return True
+        return False
 
     def calcularCorreccionPID(self, latIzq, cIzq, centro, cDer, latDer):
         self.error = self.calcularError(latIzq, cIzq, centro, cDer, latDer)
@@ -898,6 +1017,9 @@ class Cerebro:
                 "confirmColor": self.confirmColor,
                 "intervaloColor": self.intervaloColor,
                 "frenoCurva": self.frenoCurva,
+                "perdidaLinea": self.tiempoPerdidaLinea,
+                "motivoParada": self.motivoParada,
+                "enlaceStats": self.estadisticasEnlace(),
                 "colores": self.coloresHabilitados,
                 "colorMasParecido": self.colorMasParecido,
                 "desvioColor": self.desvioColor,
@@ -913,6 +1035,13 @@ class Cerebro:
 
     def actualizar(self, args):
         """Aplica los parámetros recibidos. Devuelve un mensaje de error si se rechazó algo, o None."""
+        # Un valor vacío o sin número se rechaza entero, sin aplicar nada (antes valía 0 y se guardaba)
+        malos = [clave for clave in CLAVES_ENTERAS if clave in args and not _ENTERO.match(args[clave])]
+        malos += [clave for clave in CLAVES_REALES if clave in args and not _REAL.match(args[clave])]
+        if malos:
+            return f"Valor no numérico en: {', '.join(malos)}. No se aplicó ni se guardó nada."
+
+        instantanea = None
         with self.lock:
             huboCambioParametros = False
 
@@ -946,10 +1075,16 @@ class Cerebro:
                         self.reiniciarAccionesColor()
                         self.conteoColores = {color: 0 for color in COLORES_ACCION}
                         self.ultimaAccion = "NINGUNA"
+                        self.motivoParada = "NINGUNO"
+                        self.inicioPerdidaLinea = None
+                        self.reiniciarEstadisticasEnlace()
                         self.robotActivo = True
                         self.calibracionValida = False
                 else:
+                    if self.robotActivo:
+                        self.motivoParada = "PARAR MANUAL (desde el dashboard)"
                     self.robotActivo = False
+                    self.inicioPerdidaLinea = None
                     self.faseGiro = None
                     self.cancelarCalibracion()
                     self.reiniciarAccionesColor()
@@ -1026,6 +1161,9 @@ class Cerebro:
             if "frenoCurva" in args:
                 self.frenoCurva = constrain(aEntero(args["frenoCurva"]), 0, 100)
                 huboCambioParametros = True
+            if "perdidaLinea" in args:
+                self.tiempoPerdidaLinea = constrain(aEntero(args["perdidaLinea"]), 0, 5000)
+                huboCambioParametros = True
 
             # Referencias de color: solo con el robot detenido
             if "guardarColor" in args and not self.robotActivo and not self.calibrando:
@@ -1041,7 +1179,11 @@ class Cerebro:
                 huboCambioParametros = True
 
             if huboCambioParametros:
-                self.guardarParametros()
+                instantanea = self.instantaneaParametros()
+
+        # El disco se escribe ya sin el lock: una escritura lenta no debe retrasar las órdenes de motor
+        if instantanea is not None:
+            self.escribirParametros(instantanea)
         return None
 
 

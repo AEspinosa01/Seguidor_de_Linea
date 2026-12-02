@@ -157,6 +157,18 @@ Ejemplo: `M,120,-80*5B`. Las tramas con checksum incorrecto o mal formadas se de
 
 El ESP32 marca el ritmo: cada trama `S` (100 Hz) dispara un paso de control en la Pi, que responde con su `M`. La latencia total, de la lectura de sensores al PWM, es de pocos milisegundos. Si la Pi se retrasa y le llegan varias `S` juntas, todas actualizan el PID pero solo se envía la `M` de la más reciente.
 
+**Telemetría.** Para comprobar que la Pi responde a tiempo, `/estado` trae `enlaceStats` (y el banner superior del dashboard lo muestra), con las cuentas desde el último ARRANCAR (se conservan al PARAR):
+
+| Campo | Significado |
+|---|---|
+| `tramasS` | Tramas `S` recibidas |
+| `tardias` | Veces que pasaron más de 15 ms entre dos `S` (lo normal son 10–11 ms) |
+| `muyTardias` | Veces que pasaron más de 50 ms |
+| `intervaloMaxMs` | Mayor intervalo entre dos `S` |
+| `latenciaMaxMs`, `latenciaMediaMs` | Tiempo, dentro de la Pi, desde que se lee una `S` hasta que su `M` está lista (no incluye el tiempo de escritura en el puerto) |
+
+Si salen `muyTardias` o una latencia de decenas de ms, la Pi no es la que decide a tiempo y hay que mirar la carga (otros procesos, el servidor web, el Wi-Fi).
+
 ### 4.4 Conexión, reinicios y pérdida de enlace
 
 - **Al detectar al ESP32** (trama `H`, o la primera `I` si la Pi arrancó después), la Pi deja el robot **detenido** y le envía `F`, `L` y `N`. Hasta entonces el ESP32 usa sus valores de arranque (16000 Hz, LED del TCS a 1).
@@ -182,12 +194,25 @@ flowchart TD
     G -- Sí --> H[Avanzar maniobra de giro]
     G -- No --> X{¿Acción de color<br/>en curso?}
     X -- Sí --> Y[Detenido o retrocediendo<br/>hasta que acabe el tiempo]
-    X -- No --> C[Actualizar memoria de giro<br/>con sensores exteriores]
+    X -- No --> P{¿Ningún IR digital ve línea<br/>desde hace perdidaLinea ms?}
+    P -- Sí --> Q[Detener: motivo PÉRDIDA DE LÍNEA]
+    P -- No --> C[Actualizar memoria de giro<br/>con sensores exteriores]
     C --> D{¿Bifurcaciones activas<br/>y ambos laterales en línea?}
     D -- Sí --> E[Iniciar giro]
     D -- No --> F[Calcular error → PID]
     F --> I[Balance + corrección → moverMotores]
 ```
+
+### 5.0 Parada por pérdida de línea
+
+Si ninguno de los 5 IR digitales ve la línea durante `perdidaLinea` ms (1000 por defecto; `0` lo desactiva), el carrito se detiene y deja el motivo `PÉRDIDA DE LÍNEA` en el dashboard (*Motivo de la última parada*). Antes seguía andando indefinidamente con el último error. Reglas:
+
+- Solo cuenta mientras sigue la línea con el PID: **no cuenta** durante un giro de bifurcación, la pausa por color ni la reversa, y empieza de cero cuando terminan.
+- Los sensores exteriores (analógicos) no cuentan como línea.
+- Un hueco corto de la pista (menos de `perdidaLinea` ms) no la dispara. Si la pista tiene huecos largos, sube el valor o ponlo en 0.
+- Como el resto de paradas, hay que volver a CALIBRAR → INICIAR → ARRANCAR.
+
+`motivoParada` también anota las otras paradas: `PARAR MANUAL`, `ENLACE CON EL ESP32 PERDIDO`, `REINICIO DEL ESP32` y `ERROR DEL PUERTO SERIE`. Se pone a `NINGUNO` en cada ARRANCAR.
 
 ### 5.1 Cálculo del error
 
@@ -461,6 +486,7 @@ Parámetros de `/actualizar` (los mismos que antes):
 | `confirmColor` | Lecturas seguidas del mismo color para disparar su acción (1–5) | Sí |
 | `intervaloColor` | Milisegundos entre lecturas del sensor de color (20–500); se envía al ESP32 con `I,<ms>` | Sí |
 | `frenoCurva` | Perfil rápido: PWM que se resta a la base por cada unidad de \|error\| (0–100; 0 = desactivado). No baja de la base del perfil normal | Sí |
+| `perdidaLinea` | Milisegundos sin ver la línea tras los que el carrito se detiene (0–5000; 0 = desactivado, sección 5.0) | Sí |
 | `guardarColor` | Guarda la lectura actual (promedio de 0,5 s) como referencia: `FONDO`, `LINEA`, `ROJO`, `VERDE` o `AZUL`. Solo con el robot detenido | Sí |
 | `borrarColores` (1) | Borra las referencias de color. Solo con el robot detenido | Sí |
 | `accionRojo`, `accionVerde`, `accionAzul` | Acción de cada color para la carrera que arranca: `PERFIL`, `DETENER` o `RETROCEDER`. Solo se leen junto con `activo=1` | No |
@@ -476,15 +502,15 @@ Parámetros de `/actualizar` (los mismos que antes):
 | `bNeo` | Brillo del NeoPixel (0–255) | Sí |
 | `bTCS` | Brillo del LED del TCS (0–255, se envía al ESP32 al momento) | Sí |
 
-Los valores fuera de rango se recortan igual que antes: `umbral` 0–4095, `vBase`, `vMax`, `vBaseRapida` y `vMaxRapida` 0–255, `balance` -100 a 100, `fPwm` 100–40000 Hz y los brillos 0–255. Kp, Ki y Kd no tienen límite. Un texto no numérico cuenta como 0, como hacía `toInt()` / `toFloat()`.
+Los valores fuera de rango se recortan igual que antes: `umbral` 0–4095, `vBase`, `vMax`, `vBaseRapida` y `vMaxRapida` 0–255, `balance` -100 a 100, `fPwm` 100–40000 Hz y los brillos 0–255. Kp, Ki y Kd no tienen límite. Un valor **vacío o sin número al principio se rechaza entero** (respuesta `409` con los parámetros afectados, sin aplicar ni guardar nada); antes valía 0 y un campo vacío del dashboard dejaba `kp` o `vBase` en 0 guardado. Un texto que empieza con un número se lee como hacía `toInt()` / `toFloat()` (`2.5abc` vale 2,5).
 
-`/estado` devuelve los mismos campos que antes más `enlace`, `girando`, `tcs`, `tramasMalasPi`, `tramasMalasESP` y `uptimePi`, y los de la calibración: `calibrando`, `calibrado` (hay una calibración correcta sin usar), `resultadoCalib`, `calib` (`minIzq`, `maxIzq`, `minDer`, `maxDer`), `umbralIzq` y `umbralDer` (umbrales en uso); y los de las acciones por color: `acciones` (acción de cada color en la carrera), `accionEnCurso` (`DETENER`, `RETROCEDER` o `null`), `ultimaAccion` y `perfilActivoRapido` (perfil en uso, incluido el cambio por color); y `coloresRef` (referencias guardadas), `clasificacionPorReferencias`, `colores`, `margenColor`, `confirmColor`, `colorMasParecido` y `desvioColor` (desvío en % de la última lectura respecto a ese color). `uptime` y `causaRst` son los del ESP32. El campo `wifi` se describe en la sección 14.5.
+`/estado` devuelve los mismos campos que antes más `enlace`, `girando`, `tcs`, `tramasMalasPi`, `tramasMalasESP` y `uptimePi`, y los de la calibración: `calibrando`, `calibrado` (hay una calibración correcta sin usar), `resultadoCalib`, `calib` (`minIzq`, `maxIzq`, `minDer`, `maxDer`), `umbralIzq` y `umbralDer` (umbrales en uso); y los de las acciones por color: `acciones` (acción de cada color en la carrera), `accionEnCurso` (`DETENER`, `RETROCEDER` o `null`), `ultimaAccion` y `perfilActivoRapido` (perfil en uso, incluido el cambio por color); y `coloresRef` (referencias guardadas), `clasificacionPorReferencias`, `colores`, `margenColor`, `confirmColor`, `colorMasParecido` y `desvioColor` (desvío en % de la última lectura respecto a ese color). `perdidaLinea`, `motivoParada` y `enlaceStats` se describen en las secciones 5.0 y 4.3. `uptime` y `causaRst` son los del ESP32. El campo `wifi` se describe en la sección 14.5.
 
 ---
 
 ## 8. Persistencia (`config.json`)
 
-Los parámetros se guardan en `config.json`, junto a `cerebro.py`, cada vez que llega un cambio por `/actualizar` (salvo `activo`). La escritura es atómica, así que un corte de corriente no deja el archivo corrupto. El robot **siempre arranca detenido**.
+Los parámetros se guardan en `config.json`, junto a `cerebro.py`, cada vez que llega un cambio por `/actualizar` (salvo `activo`). La escritura es atómica, así que un corte de corriente no deja el archivo corrupto, y se hace **fuera del lock** del cerebro (una escritura lenta en la SD no retrasa las órdenes de motor); si dos guardados se cruzan, el más viejo nunca pisa al más nuevo. El robot **siempre arranca detenido**.
 
 Valores por defecto (primer arranque o archivo borrado), los mismos que tenía la NVS:
 
@@ -510,6 +536,7 @@ Valores por defecto (primer arranque o archivo borrado), los mismos que tenía l
 | `confirmColor` | 2 (lecturas) |
 | `intervaloColor` | 100 (ms) |
 | `frenoCurva` | 0 (desactivado) |
+| `perdidaLinea` | 1000 (ms; 0 = desactivado) |
 
 Los parámetros que había guardados en la NVS del ESP32 **no se migran solos**. Si tenías un ajuste fino, cópialo desde el dashboard antiguo antes de reprogramar el ESP32, o escríbelo en el dashboard nuevo.
 

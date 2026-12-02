@@ -1,6 +1,6 @@
 # Pendientes
 
-Estado del proyecto al cierre de la sesión del 04/11/2026 (versión Raspberry Pi 5 + ESP32-S3). La documentación de cómo funciona cada parte está en [`RaspberryPi5/FUNCIONAMIENTO.md`](RaspberryPi5/FUNCIONAMIENTO.md).
+Estado del proyecto al 02/12/2026 (versión Raspberry Pi 5 + ESP32-S3; el resto de la tabla es del cierre del 04/11/2026). La documentación de cómo funciona cada parte está en [`RaspberryPi5/FUNCIONAMIENTO.md`](RaspberryPi5/FUNCIONAMIENTO.md).
 
 | Tema | Estado |
 |---|---|
@@ -14,6 +14,24 @@ Estado del proyecto al cierre de la sesión del 04/11/2026 (versión Raspberry P
 | Wi-Fi: redes conocidas + hotspot | 🔧 Implementado y probado en simulación (`prueba_wifi.py`); falta probarlo en la Pi (sección 5) |
 | Conteo de segmentos rojo/verde/azul | 🔧 Implementado y probado en simulación (`conteoColores`, tarjeta en el dashboard); falta confirmar en pista que cuenta cada marca una sola vez |
 | Mensaje de error al cambiar color-acción en marcha | 🔧 Implementado y probado en simulación (HTTP 409 + recuadro rojo); falta probarlo en el dashboard con el carrito real |
+| Actualización 1 (02/12/2026): parada por pérdida de línea, motivo de parada, telemetría del enlace, guardado fuera del lock, rechazo de valores vacíos | 🔧 Implementada y probada en simulación (`prueba_seguridad.py`); falta probarla en pista (sección 0) |
+| Mejoras de la revisión del 02/12/2026 | 📋 Pendientes, se hacen por actualizaciones pequeñas probadas en pista (sección 6) |
+
+---
+
+## 0. Actualización 1: probar en pista
+
+Solo cambia la Pi (`cerebro.py`, `dashboard.html`): **no hay que reprogramar el ESP32**. Copiar con `scp cerebro.py dashboard.html <usuario>@seguidor.local:seguidor/` y reiniciar el servicio (`sudo systemctl restart seguidor`). Para volver atrás, `git checkout` de esos dos archivos y copiarlos de nuevo.
+
+Qué cambió en el comportamiento del carrito: **solo la parada por pérdida de línea** (por defecto 1000 ms; el resto es diagnóstico y robustez).
+
+Comprobar, en este orden:
+1. **Nada cambia con el carrito siguiendo la línea.** Calibrar y arrancar como siempre: misma conducción, colores, conteo y reversa. Si algo se ve distinto, avisar antes de seguir.
+2. **Pérdida de línea.** Levantar el carrito de la pista en marcha, o ponerlo sobre fondo blanco: debe pararse a ~1 s y el dashboard debe decir *Motivo de la última parada: PÉRDIDA DE LÍNEA*. Con el campo en 0 no debe pararse.
+3. **No dispara en falso.** Dar vueltas completas, con bifurcaciones y marcas de color (la pausa de 10 s y la reversa no cuentan). Si se detiene en un hueco legítimo de la pista, subir `perdidaLinea` en el dashboard o ponerla en 0 y anotar cuánto dura ese hueco.
+4. **Motivo de parada.** PARAR debe dejar *PARAR MANUAL*; arrancar de nuevo lo limpia a *NINGUNO*.
+5. **Telemetría.** Tras una vuelta, mirar el banner superior: lo esperado son 0 o muy pocas `tardías` y 0 `muy tardías`. **Anotar los números**: sirven para el informe y para decidir si el failsafe de 200 ms del ESP32 puede bajar.
+6. **Guardar ajustes.** Borrar un campo del dashboard y pulsar *Guardar*: debe salir `Rechazado: Valor no numérico en: ...` y los valores no deben cambiar.
 
 ---
 
@@ -108,6 +126,32 @@ Si algo falla, el log está en `journalctl -u seguidor -n 50` (líneas `-> Wi-Fi
 
 ---
 
+## 6. Mejoras pendientes de la revisión del 02/12/2026
+
+Se harán de una en una (o en grupos pequeños), probando el carrito después de cada una. Orden propuesto:
+
+**Actualización 2: banda muerta y arranque (ESP32 + Pi).** Ataca de una vez el patinaje de la calibración, la reversa que no arranca y la inercia.
+- Arranque fuerte (180–200 PWM unos 80–100 ms) al ARRANCAR, tras la pausa por color, tras la reversa y en el giro de calibración, y luego bajar.
+- Compensar la banda muerta: mapear 1–255 a [banda muerta, 255].
+- Probar decaimiento lento en el MX1508 (un pin fijo en alto y el otro con PWM invertido) en el esclavo.
+- Frenar de verdad (ambos pines en alto) en la pausa de 10 s y en `PARADA` del giro, en vez de dejar rodar las ruedas.
+- Velocidad y tiempos propios para el giro de bifurcación (hoy dependen del perfil activo).
+
+**Actualización 3: registro de datos.** CSV en la Pi con S, error, M, color y hora, descargable desde el dashboard. Sirve para los falsos de color, para afinar el PID y para las gráficas del informe.
+
+**Más adelante:**
+- Failsafe del ESP32 de 200 ms a 80–100 ms, según la telemetría de la actualización 1.
+- Banner rojo en el dashboard cuando falla el `fetch` (hoy solo escribe en la consola); parada física con el botón BOOT del DevKit (GPIO0).
+- Derivada del PID con el dt real; error en float en vez de truncado a −4…4; memoria de bifurcación con 2 lecturas seguidas.
+- TCS34725: leer C, R, G y B en una sola transacción de 8 bytes y comprobar `AVALID` (hipótesis: hoy las cuatro lecturas separadas pueden mezclar ciclos de integración y producir falsos de color); I2C a 400 kHz. Verificar con el datasheet.
+- `ultimoTiempoPID += INTERVALO_PID` (o `micros()`) en el ESP32: hoy el periodo real es 10–11 ms.
+- `seguidor.service` con `CPUSchedulingPolicy=fifo` o `Nice=-10` para reducir el jitter.
+- Pruebas que faltan: checksum y tramas malas, pérdida de enlace y reinicio del ESP32, máquina de giro, tabla del error del PID, persistencia.
+- Higiene: sacar `.claude/settings.local.json` del repositorio (`git rm --cached` y `.gitignore`); cambiar la clave por defecto del hotspot en `config.json`; validar `Content-Length` en `do_POST`.
+- Hardware opcional: giroscopio (giros por ángulo), encoders (velocidad en lazo cerrado), medir la tensión de la batería.
+
+---
+
 ## Cómo comprobar cambios sin el carrito
 
 Las pruebas de simulación están en [`RaspberryPi5/pruebas/`](RaspberryPi5/pruebas/). Simulan las tramas del ESP32 y no necesitan hardware ni `pyserial`:
@@ -127,6 +171,7 @@ python RaspberryPi5/pruebas/ejecutar_pruebas.py
 | `prueba_margen.py` | Margen de error y confirmación de los colores |
 | `prueba_interruptor.py` | Botón de lectura de colores |
 | `prueba_wifi.py` | Wi-Fi: hotspot sin red conocida, conectar (bien y con clave errónea), reintentos, bloqueo con el carrito en marcha |
+| `prueba_seguridad.py` | Parada por pérdida de línea (y que no cuente en giros, pausa y reversa), motivo de parada, guardado fuera del lock, rechazo de valores vacíos y telemetría del enlace |
 
 En `RaspberryPi5/pruebas/analisis/` hay dos análisis que se ejecutan a mano y miden el comportamiento del clasificador ante el ruido:
 - `analisis_ruido.py`: con las lecturas reales tomadas a 4x;

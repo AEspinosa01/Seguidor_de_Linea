@@ -546,7 +546,7 @@ Copiar solo esos archivos conserva tu `config.json` (los ajustes) y el `seguidor
 
 ### Pruebas sin hardware
 
-`RaspberryPi5/pruebas/` contiene pruebas que simulan las tramas del ESP32 y comprueban la lógica de `cerebro.py`: calibración, perfiles, polaridad, acciones por color, referencias, margen e interruptor de colores. No necesitan el carrito ni `pyserial`; desde el PC:
+`RaspberryPi5/pruebas/` contiene pruebas que simulan las tramas del ESP32 y comprueban la lógica de `cerebro.py`: calibración, perfiles, polaridad, acciones por color, conteo de segmentos, referencias, margen, interruptor de colores, Wi-Fi y seguridad (pérdida de línea, validación de parámetros, guardado y telemetría del enlace). No necesitan el carrito ni `pyserial`; desde el PC:
 
 ```
 python RaspberryPi5/pruebas/ejecutar_pruebas.py
@@ -591,6 +591,7 @@ arduino-cli upload  --fqbn esp32:esp32:esp32s3 -p <COMx> ESP32_S3_Esclavo
 | `confirmColor` | 1–5 | 2 | Lecturas seguidas del mismo color para disparar su acción |
 | `intervaloColor` | 20–500 ms | 100 | Tiempo entre lecturas del sensor de color (menos = detecta antes). Se envía al ESP32 con `I,<ms>` |
 | `frenoCurva` | 0–100 | 0 | Perfil rápido: PWM que se resta a la base por cada unidad de \|error\| (0 = desactivado). No baja de la base del perfil normal |
+| `perdidaLinea` | 0–5000 ms | 1000 | Ms sin que ningún IR digital vea la línea tras los que el carrito se detiene (0 = desactivado). No cuenta en giros, pausa por color ni reversa |
 | `guardarColor` | `FONDO`, `LINEA`, `ROJO`, `VERDE`, `AZUL` | — | Guarda la lectura actual como referencia de esa superficie (solo detenido) |
 | `borrarColores` | 1 | — | Borra las referencias de color (solo detenido) |
 
