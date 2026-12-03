@@ -36,16 +36,16 @@ assert c.accionesColor == {"ROJO": "DETENER", "VERDE": "DETENER", "AZUL": "DETEN
 # Sin calibración no arranca aunque estén las acciones
 c.actualizar({"activo": "0"}); c.actualizar({"activo": "1", "accionRojo": "DETENER", "accionVerde": "PERFIL", "accionAzul": "PERFIL"}); assert not c.robotActivo
 
-# DETENER 10 s y reanudar
+# DETENER 5 s y reanudar
 c = nuevo()
 assert trama(c, RECTO, 0.0) == (180, 180)
 trama(c, ROJO, 1.0)
 assert trama(c, RECTO, 1.01) == (0, 0) and c.accionColor == "DETENER"
-assert trama(c, RECTO, 10.9) == (0, 0)
-trama(c, ROJO, 10.95)                                        # sigue sobre la marca: no se repite
-assert trama(c, RECTO, 11.05) == (180, 180) and c.accionColor is None
-trama(c, FONDO, 11.2); trama(c, ROJO, 11.3); assert c.accionColor is None   # parpadeo < COLOR_REARME: no repite
-trama(c, FONDO, 11.4); trama(c, FONDO, 12.0); trama(c, ROJO, 12.1); assert c.accionColor == "DETENER"  # marca nueva
+assert trama(c, RECTO, 5.9) == (0, 0)
+trama(c, ROJO, 5.95)                                        # sigue sobre la marca: no se repite
+assert trama(c, RECTO, 6.05) == (180, 180) and c.accionColor is None
+trama(c, FONDO, 6.2); trama(c, ROJO, 6.3); assert c.accionColor is None   # parpadeo < COLOR_REARME: no repite
+trama(c, FONDO, 6.4); trama(c, FONDO, 7.0); trama(c, ROJO, 7.1); assert c.accionColor == "DETENER"  # marca nueva
 print("DETENER OK")
 
 # PERFIL: alterna en cada marca y no toca la configuración guardada
@@ -57,15 +57,15 @@ trama(c, FONDO, 2.0); trama(c, FONDO, 2.6); trama(c, VERDE, 2.7); assert c.perfi
 c.actualizar({"activo": "0"}); assert not c.perfilActivoRapido() and not c.perfilRapido   # al parar vuelve al elegido
 print("PERFIL OK")
 
-# RETROCEDER 3 s, y la siguiente pasada por la misma marca se ignora
+# RETROCEDER 1,5 s, y la siguiente pasada por la misma marca se ignora
 c = nuevo()
 trama(c, AZUL, 1.0)
 assert trama(c, RECTO, 1.01) == (-180, -180)
 c.balanceMotores = 10; assert trama(c, RECTO, 2.0) == (-190, -170); c.balanceMotores = 0
-trama(c, FONDO, 1.5); trama(c, FONDO, 2.5)
-assert trama(c, RECTO, 4.01) == (180, 180)
-trama(c, AZUL, 4.5); assert c.accionColor is None, "la marca que provocó el retroceso no debe repetirse"
-trama(c, FONDO, 4.6); trama(c, FONDO, 5.2); trama(c, AZUL, 5.3); assert c.accionColor == "RETROCEDER"  # siguiente marca azul sí
+trama(c, FONDO, 1.5); trama(c, FONDO, 2.2)
+assert trama(c, RECTO, 2.51) == (180, 180)
+trama(c, AZUL, 3.0); assert c.accionColor is None, "la marca que provocó el retroceso no debe repetirse"
+trama(c, FONDO, 3.1); trama(c, FONDO, 3.7); trama(c, AZUL, 3.8); assert c.accionColor == "RETROCEDER"  # siguiente marca azul sí
 print("RETROCEDER OK")
 
 # Durante un giro de bifurcación no se dispara; si sigue sobre el color al terminar, sí
@@ -83,16 +83,16 @@ trama(c, ROJO, 1.0); assert c.accionColor is None and c.ultimaAccion == "NINGUNA
 import json; json.dumps(c.estado())
 print("Todas las pruebas de color pasaron")
 
-# --- Pausa de 10 s, rearme y reversa con PID ---
-assert cb.ACCION_PAUSA == 10.0
+# --- Pausa de 5 s, rearme y reversa recta de 1,5 s ---
+assert cb.ACCION_PAUSA == 5.0 and cb.ACCION_RETROCESO == 1.5
 
 # Parpadeo del color durante la pausa (> COLOR_REARME): al terminar NO vuelve a disparar
 c = nuevo()
 trama(c, ROJO, 1.0); assert c.accionColor == "DETENER"
 trama(c, FONDO, 2.0); trama(c, FONDO, 3.0); trama(c, ROJO, 3.1)          # el sensor se mueve en el borde
-assert trama(c, RECTO, 11.05) == (180, 180) and c.accionColor is None     # terminó la pausa
-trama(c, ROJO, 11.1); assert c.accionColor is None, "no debe repetir sobre la misma marca"
-trama(c, FONDO, 11.2); trama(c, FONDO, 11.8); trama(c, ROJO, 11.9); assert c.accionColor == "DETENER"  # marca nueva
+assert trama(c, RECTO, 6.05) == (180, 180) and c.accionColor is None     # terminó la pausa
+trama(c, ROJO, 6.1); assert c.accionColor is None, "no debe repetir sobre la misma marca"
+trama(c, FONDO, 6.2); trama(c, FONDO, 6.8); trama(c, ROJO, 6.9); assert c.accionColor == "DETENER"  # marca nueva
 print("REARME EN PAUSA OK")
 
 # Reversa recta a la velocidad base del perfil NORMAL, también desde el perfil rápido
@@ -103,7 +103,7 @@ assert trama(c, RECTO, 1.01) == (-150, -150)
 assert trama(c, "S,0,0,0,0,1,0,0", 1.02) == (-150, -150)   # sin PID: el error no la modifica
 assert trama(c, "S,0,0,1,0,0,0,0", 1.03) == (-150, -150)
 c.balanceMotores = 10; assert trama(c, RECTO, 1.04) == (-160, -140); c.balanceMotores = 0
-assert trama(c, RECTO, 4.01) == (220, 220) and c.perfilActivoRapido()   # vuelve a la velocidad rápida
+assert trama(c, RECTO, 2.51) == (220, 220) and c.perfilActivoRapido()   # vuelve a la velocidad rápida
 print("REVERSA RECTA OK")
 
 # Reversa: trim propio (se suma al balance) y velocidad propia; por defecto idénticos a la reversa recta de antes
@@ -120,7 +120,7 @@ c.balanceMotores = 0; c.actualizar({"balanceReversa": "-12"})
 assert trama(c, RECTO, 1.03) == (-138, -162)
 c.actualizar({"balanceReversa": "0", "velReversa": "200"})
 assert trama(c, RECTO, 1.04) == (-200, -200)           # velocidad propia, independiente de vBase
-assert trama(c, RECTO, 4.01) == (150, 150)             # y al terminar vuelve a la velocidad de siempre
+assert trama(c, RECTO, 2.51) == (150, 150)             # y al terminar vuelve a la velocidad de siempre
 c.actualizar({"balanceReversa": "900", "velReversa": "999"})
 assert (c.balanceReversa, c.velReversa) == (100, 255)
 c.actualizar({"balanceReversa": "-900", "velReversa": "-5"})

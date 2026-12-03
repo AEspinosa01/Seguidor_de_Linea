@@ -23,7 +23,7 @@ Las dos placas se comunican por **UART a 460800 baudios** con un protocolo de te
 - **Calibración antes de cada intento**: el carrito gira sobre sí mismo, mide el mínimo y el máximo de cada sensor exterior y fija un umbral propio para cada uno.
 - **Giro no bloqueante**: la maniobra en la intersección es una máquina de estados; el dashboard y el botón PARAR funcionan durante el giro.
 - **Sensor de color TCS34725**: clasificación en rojo, verde, azul, negro, blanco o saturado.
-- **Acciones por color**: al detectar rojo, verde o azul, el carrito cambia de perfil de velocidad, se detiene 10 s o retrocede 3 s en línea recta (siempre a la velocidad del perfil normal). La acción de cada color se elige en el dashboard antes de cada intento y no se puede cambiar con el carrito en marcha (el dashboard muestra un mensaje de error).
+- **Acciones por color**: al detectar rojo, verde o azul, el carrito cambia de perfil de velocidad, se detiene 5 s o retrocede 1,5 s en línea recta (siempre a la velocidad del perfil normal). La acción de cada color se elige en el dashboard antes de cada intento y no se puede cambiar con el carrito en marcha (el dashboard muestra un mensaje de error).
 - **Conteo de segmentos de color**: el dashboard muestra en vivo cuántos segmentos rojos, verdes y azules ha encontrado el carrito. Se pone a cero en cada ARRANCAR y se conserva al PARAR.
 - **Dashboard web** en la Pi: sensores en vivo, estado del enlace, diagnóstico y ajuste de todos los parámetros.
 - **Wi-Fi sin depender de una sola red**: al arrancar, la Pi se conecta a cualquier red que ya conozca; si no hay ninguna, crea su propio hotspot **`Seguidor-Config`** con el dashboard completo en `http://10.42.0.1/`, desde donde se puede correr igual o conectar la Pi a otra red.
@@ -467,8 +467,8 @@ Los valores guardados quedan en `~/seguidor/config.json` y se conservan entre re
 6. **CALIBRAR**: el NeoPixel se pone **azul**, el carrito da 3 vueltas sobre sí mismo. Espera a que la calibración diga **OK (lista para INICIAR)** (Parte 9.2).
 7. **INICIAR**: se abre el panel **Acción para cada color**, con un desplegable para ROJO, VERDE y AZUL. Elige en cada uno:
    - **Cambiar perfil normal/rápido**: alterna entre los dos perfiles de velocidad y sigue sin parar.
-   - **Detenerse 10 s**: para 10 s y continúa. Aunque la lectura parpadee en el borde de la marca, no vuelve a frenar sobre la misma marca.
-   - **Retroceder 3 s**: va marcha atrás en recto 3 s, siempre a la velocidad base del perfil normal aunque vaya en el rápido (sin PID), y continúa con el perfil que llevaba. Al volver a pasar por esa misma marca no repite la acción.
+   - **Detenerse 5 s**: para 5 s y continúa. Aunque la lectura parpadee en el borde de la marca, no vuelve a frenar sobre la misma marca.
+   - **Retroceder 1,5 s**: va marcha atrás en recto 1,5 s, siempre a la velocidad base del perfil normal aunque vaya en el rápido (sin PID), y continúa con el perfil que llevaba. Al volver a pasar por esa misma marca no repite la acción.
 
    Puedes repetir acción entre colores. El botón **ARRANCAR** se habilita cuando los tres colores tienen acción; **CANCELAR** cierra el panel. Si la **LECTURA DE COLORES** está desactivada, el panel no muestra los desplegables y **ARRANCAR** está habilitado desde el principio.
 8. **ARRANCAR**: el NeoPixel se pone **verde** y el estado pasa a **CORRIENDO**. Durante la carrera el estado también puede mostrar **GIRANDO EN BIFURCACIÓN**, **DETENIDO POR COLOR (5 s)** o **RETROCEDIENDO POR COLOR (3 s)**. El recuadro de acciones muestra la última que se ejecutó.

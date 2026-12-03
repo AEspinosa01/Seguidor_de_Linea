@@ -261,8 +261,8 @@
     // Mismas claves que ACCIONES_COLOR en cerebro.py
     const ACCIONES = {
       "PERFIL": "Cambiar perfil normal/rápido",
-      "DETENER": "Detenerse 10 s",
-      "RETROCEDER": "Retroceder 3 s",
+      "DETENER": "Detenerse 5 s",
+      "RETROCEDER": "Retroceder 1,5 s",
     };
     const SELECTORES_ACCION = ['accionRojo', 'accionVerde', 'accionAzul'];
     // Mismas claves que COLORES_REFERENCIA en cerebro.py
@@ -428,10 +428,10 @@
             badge.innerText = "ESTADO: CALIBRANDO SENSORES";
             badge.className = "status status-calibrando";
           } else if (data.activo && data.accionEnCurso === "DETENER") {
-            badge.innerText = "ESTADO: DETENIDO POR COLOR (10 s)";
+            badge.innerText = "ESTADO: DETENIDO POR COLOR (5 s)";
             badge.className = "status status-accion";
           } else if (data.activo && data.accionEnCurso === "RETROCEDER") {
-            badge.innerText = "ESTADO: RETROCEDIENDO POR COLOR (3 s)";
+            badge.innerText = "ESTADO: RETROCEDIENDO POR COLOR (1,5 s)";
             badge.className = "status status-accion";
           } else if (data.activo && data.girando) {
             badge.innerText = "ESTADO: GIRANDO EN BIFURCACIÓN";

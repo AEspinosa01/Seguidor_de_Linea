@@ -101,12 +101,12 @@ CALIB_CONTRASTE_MIN = 600   # Diferencia mínima entre máximo y mínimo de cada
 # que se le asignó a ese color en el dashboard antes de ARRANCAR
 ACCIONES_COLOR = {
     "PERFIL": "Cambiar perfil normal/rápido",
-    "DETENER": "Detenerse 10 s",
-    "RETROCEDER": "Retroceder 3 s",
+    "DETENER": "Detenerse 5 s",
+    "RETROCEDER": "Retroceder 1,5 s",
 }
 COLORES_ACCION = {"ROJO": "accionRojo", "VERDE": "accionVerde", "AZUL": "accionAzul"}  # Color -> parámetro de /actualizar
-ACCION_PAUSA     = 10.0  # s detenido (el enunciado pide frenar 10 s)
-ACCION_RETROCESO = 3.0  # s marcha atrás
+ACCION_PAUSA     = 5.0   # s detenido (proporcional a la reversa de 1,5 s)
+ACCION_RETROCESO = 1.5   # s marcha atrás
 COLOR_REARME     = 0.5  # s sin ver un color para que pueda volver a disparar su acción
 
 # --- CLASIFICACIÓN DE COLOR POR REFERENCIAS ---

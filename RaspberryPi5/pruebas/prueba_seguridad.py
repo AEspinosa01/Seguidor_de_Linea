@@ -64,13 +64,13 @@ print("PÉRDIDA DE LÍNEA: DESACTIVADA OK")
 
 # Durante la pausa por color, la reversa y el giro no se cuenta; al terminar empieza de cero
 c = nuevo(); c.accionColor = "DETENER"; c.inicioAccion = 1.0
-for t in (1.0, 3.0, 6.0, 10.9):
+for t in (1.0, 3.0, 5.0, 5.9):
     assert trama(c, SIN_LINEA, t) == (0, 0) and c.robotActivo
-assert trama(c, SIN_LINEA, 11.0) is not None and c.accionColor is None and c.robotActivo  # termina la pausa
-assert trama(c, SIN_LINEA, 11.9) is not None and c.robotActivo                             # 900 ms desde el fin
-trama(c, SIN_LINEA, 12.01); assert not c.robotActivo
+assert trama(c, SIN_LINEA, 6.0) is not None and c.accionColor is None and c.robotActivo  # termina la pausa
+assert trama(c, SIN_LINEA, 6.9) is not None and c.robotActivo                              # 900 ms desde el fin
+trama(c, SIN_LINEA, 7.01); assert not c.robotActivo
 c = nuevo(); c.accionColor = "RETROCEDER"; c.inicioAccion = 1.0
-for t in (1.0, 2.0, 3.9):
+for t in (1.0, 2.0, 2.4):
     assert trama(c, SIN_LINEA, t) is not None and c.robotActivo
 c = nuevo(); c.girosHabilitados = True
 trama(c, "S,0,1,0,0,0,1,0", 1.0)

@@ -387,8 +387,8 @@ Con el carrito en marcha, cuando el sensor de color (sección 6) detecta **ROJO*
 | Acción (clave) | Qué hace |
 |---|---|
 | `PERFIL` | Cambia entre el perfil normal y el rápido (sección 5.2.1) y sigue la línea sin parar |
-| `DETENER` | Para los motores 10 s (`ACCION_PAUSA`) y luego sigue la línea |
-| `RETROCEDER` | Va marcha atrás en línea recta 3 s (`ACCION_RETROCESO`) **siempre a la velocidad base del perfil normal** (o `velReversa` si se fijó), con el balance más `balanceReversa` aplicados, aunque el carrito vaya en el perfil rápido. Sin PID: con el arreglo IR ~15 cm delante del eje, corregir con él en reversa es inestable (ver abajo). Al terminar sigue la línea con el perfil que llevaba (rápido o normal) |
+| `DETENER` | Para los motores 5 s (`ACCION_PAUSA`) y luego sigue la línea |
+| `RETROCEDER` | Va marcha atrás en línea recta 1,5 s (`ACCION_RETROCESO`) **siempre a la velocidad base del perfil normal** (o `velReversa` si se fijó), con el balance más `balanceReversa` aplicados, aunque el carrito vaya en el perfil rápido. Sin PID: con el arreglo IR ~15 cm delante del eje, corregir con él en reversa es inestable (ver abajo). Al terminar sigue la línea con el perfil que llevaba (rápido o normal) |
 
 **Asignación antes de cada intento.** El flujo de arranque es **CALIBRAR → INICIAR → elegir acciones → ARRANCAR**:
 
@@ -412,7 +412,7 @@ Con el carrito en marcha, cuando el sensor de color (sección 6) detecta **ROJO*
 
 Al terminar DETENER o RETROCEDER, el PID se reanuda con el error y la integral a cero, como tras un giro. Durante la acción no se actualiza la memoria de bifurcaciones ni se detectan intersecciones.
 
-Durante la acción, el estado del dashboard muestra **DETENIDO POR COLOR (10 s)** o **RETROCEDIENDO POR COLOR (3 s)**, y el recuadro de acciones muestra la asignación de la carrera y la última acción ejecutada. Las constantes `ACCION_*` y `COLOR_REARME` están al principio de `cerebro.py`.
+Durante la acción, el estado del dashboard muestra **DETENIDO POR COLOR (5 s)** o **RETROCEDIENDO POR COLOR (1,5 s)**, y el recuadro de acciones muestra la asignación de la carrera y la última acción ejecutada. Las constantes `ACCION_*` y `COLOR_REARME` están al principio de `cerebro.py`.
 
 #### Conteo de segmentos de color
 

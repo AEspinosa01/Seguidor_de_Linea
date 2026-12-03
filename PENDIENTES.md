@@ -8,7 +8,7 @@ Estado del proyecto al 02/12/2026 (versión Raspberry Pi 5 + ESP32-S3; el resto 
 | Re-disparo al detenerse sobre una marca | 🔧 Corregido (el bloqueo no se libera durante la acción); falta confirmarlo en pista |
 | Reversa | 🔧 Recta, sin PID, siempre a la velocidad base del perfil normal; falta confirmar en pista que mantiene la línea |
 | Control en perfil rápido | 🔧 Se pierde algo de control; `frenoCurva` (0 = off) listo para ajustar en pista |
-| Pausa por color | ✅ Pasó de 5 s a 10 s, como pide el enunciado |
+| Pausa por color | ✅ 5 s (era 10 s) y reversa de 1,5 s (era 3 s): el usuario las pidió proporcionales |
 | Giro de calibración | 🔧 Actualización 2: gira **3 vueltas de 360° en el sitio** (las vueltas se cuentan con el sensor central, sin depender del patinaje); velocidad, golpe de arranque, tiempo máximo, pasadas y número de vueltas (3 por defecto) ajustables desde el dashboard; probada en simulación, falta probarla en pista (sección 0b) |
 | Pérdida de línea en marcas de color (rama `linea-perdida-recto`) | 🔧 Al perder la línea yendo centrado sigue recto `rectoPerdida` ms (300) sin corregir, en vez de virar de golpe; probado en simulación (`prueba_recto.py`), falta probarlo en pista. Ajustar `rectoPerdida` según lo larga que sea la marca |
 | Bifurcación en Y: detector y contador | ✅ Confirmados en el carrito (02/12/2026, «funciona genial») |
@@ -31,7 +31,7 @@ Qué cambió en el comportamiento del carrito: **solo la parada por pérdida de 
 Comprobar, en este orden:
 1. **Nada cambia con el carrito siguiendo la línea.** Calibrar y arrancar como siempre: misma conducción, colores, conteo y reversa. Si algo se ve distinto, avisar antes de seguir.
 2. **Pérdida de línea.** Levantar el carrito de la pista en marcha, o ponerlo sobre fondo blanco: debe pararse a ~1 s y el dashboard debe decir *Motivo de la última parada: PÉRDIDA DE LÍNEA*. Con el campo en 0 no debe pararse.
-3. **No dispara en falso.** Dar vueltas completas, con bifurcaciones y marcas de color (la pausa de 10 s y la reversa no cuentan). Si se detiene en un hueco legítimo de la pista, subir `perdidaLinea` en el dashboard o ponerla en 0 y anotar cuánto dura ese hueco.
+3. **No dispara en falso.** Dar vueltas completas, con bifurcaciones y marcas de color (la pausa de 5 s y la reversa no cuentan). Si se detiene en un hueco legítimo de la pista, subir `perdidaLinea` en el dashboard o ponerla en 0 y anotar cuánto dura ese hueco.
 4. **Motivo de parada.** PARAR debe dejar *PARAR MANUAL*; arrancar de nuevo lo limpia a *NINGUNO*.
 5. **Telemetría.** Tras una vuelta, mirar el banner superior: lo esperado son 0 o muy pocas `tardías` y 0 `muy tardías`. **Anotar los números**: sirven para el informe y para decidir si el failsafe de 200 ms del ESP32 puede bajar.
 6. **Guardar ajustes.** Borrar un campo del dashboard y pulsar *Guardar*: debe salir `Rechazado: Valor no numérico en: ...` y los valores no deben cambiar.
@@ -108,14 +108,14 @@ Con esos números se puede repetir el análisis de `RaspberryPi5/pruebas/analisi
 
 ## 3. Reversa y perfil rápido: ajustar en pista
 
-**Reversa.** Retrocede en línea recta 3 s, **siempre a la velocidad base del perfil normal** (aunque vaya en el rápido, o `velReversa` si se fijó), y luego sigue con el perfil que llevaba. Se probó una reversa con PID y empeoró: no repetirla (es inestable por geometría: el arreglo va delante del eje; solo un giroscopio daría el rumbo). La deriva siempre hacia el mismo lado se corrige en el dashboard con **Reversa: trim extra** (`balanceReversa`: si la parte delantera se va a la derecha, valor positivo; a la izquierda, negativo; probar de 5 en 5) y **Reversa: velocidad** (`velReversa`). Falta probarlo en pista. Si aun así pierde la línea:
+**Reversa.** Retrocede en línea recta 1,5 s, **siempre a la velocidad base del perfil normal** (aunque vaya en el rápido, o `velReversa` si se fijó), y luego sigue con el perfil que llevaba. Se probó una reversa con PID y empeoró: no repetirla (es inestable por geometría: el arreglo va delante del eje; solo un giroscopio daría el rumbo). La deriva siempre hacia el mismo lado se corrige en el dashboard con **Reversa: trim extra** (`balanceReversa`: si la parte delantera se va a la derecha, valor positivo; a la izquierda, negativo; probar de 5 en 5) y **Reversa: velocidad** (`velReversa`). Falta probarlo en pista. Si aun así pierde la línea:
 - Medir hacia qué lado se desvía y cuánto.
 - Ajustar la velocidad base del perfil normal o el `balance` (trim).
-- Acortar `ACCION_RETROCESO` solo si el enunciado lo permite (pide 3 s).
+- `ACCION_RETROCESO` se acortó a 1,5 s (y la pausa a 5 s) a petición del usuario.
 
 **Perfil rápido.** `frenoCurva` resta `frenoCurva × |error|` PWM a la base (sin bajar de la base normal). Empezar en 20 y subir de 10 en 10 hasta que no se salga en curvas. Si no basta, bajar `vBaseRapida` / `vMaxRapida` o subir Kd.
 
-**Re-disparo.** Detenerse 10 s sobre una marca de 10 cm no debe volver a frenar. Si ocurriera, subir `COLOR_REARME` en `cerebro.py`.
+**Re-disparo.** Detenerse 5 s sobre una marca de 10 cm no debe volver a frenar. Si ocurriera, subir `COLOR_REARME` en `cerebro.py`.
 
 ---
 
@@ -147,7 +147,7 @@ Se harán de una en una (o en grupos pequeños), probando el carrito después de
 - Arranque fuerte (180–200 PWM unos 80–100 ms) al ARRANCAR, tras la pausa por color y tras la reversa, y luego bajar.
 - Compensar la banda muerta: mapear 1–255 a [banda muerta, 255].
 - Probar decaimiento lento en el MX1508 (un pin fijo en alto y el otro con PWM invertido) en el esclavo.
-- Frenar de verdad (ambos pines en alto) en la pausa de 10 s y en `PARADA` del giro, en vez de dejar rodar las ruedas.
+- Frenar de verdad (ambos pines en alto) en la pausa de 5 s y en `PARADA` del giro, en vez de dejar rodar las ruedas.
 - Velocidad y tiempos propios para el giro de bifurcación (hoy dependen del perfil activo).
 
 **Actualización 4: registro de datos.** CSV en la Pi con S, error, M, color y hora, descargable desde el dashboard. Sirve para los falsos de color, para afinar el PID y para las gráficas del informe.
@@ -178,7 +178,7 @@ python RaspberryPi5/pruebas/ejecutar_pruebas.py
 | `prueba_calib.py` | Calibración de los sensores exteriores |
 | `prueba_perfiles.py` | Perfiles de velocidad, PWM del giro de calibración y `frenoCurva` |
 | `prueba_polaridad.py` | Polaridad de los sensores exteriores |
-| `prueba_colores.py` | Acciones por color (detener 10 s, cambiar perfil, retroceder recto a velocidad normal, con trim y velocidad propios de reversa) y que no se repita al detenerse sobre una marca |
+| `prueba_colores.py` | Acciones por color (detener 5 s, cambiar perfil, retroceder recto a velocidad normal, con trim y velocidad propios de reversa) y que no se repita al detenerse sobre una marca |
 | `prueba_conteo.py` | Conteo de segmentos rojo, verde y azul (una cuenta por marca, reinicio al ARRANCAR) y rechazo de cambios color-acción con el carrito en marcha |
 | `prueba_referencias.py` | Clasificación por referencias y su guardado |
 | `prueba_margen.py` | Margen de error y confirmación de los colores |
