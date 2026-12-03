@@ -220,6 +220,7 @@
     <div class="input-group"><label>Seguir recto sin corregir al perder la línea yendo centrado (ms, 0 = off):</label><input type="number" id="rectoPerdida" min="0" max="2000"></div>
     <div class="input-group"><label>Velocidad mínima al acercarse a una bifurcación Y (PWM, 30-255):</label><input type="number" id="vMinima" min="30" max="255"></div>
     <div class="input-group"><label>Sensibilidad de la Y: ms que debe durar un hueco débil (30-500; más = menos falsos):</label><input type="number" id="bifConfirm" min="30" max="500"></div>
+    <div class="input-group"><label>Tiempo máximo de aproximación lenta tras la marca, si no llega la Y (ms, 500-15000):</label><input type="number" id="bifAprox" min="500" max="15000"></div>
     <hr>
     <p class="perfil-titulo" style="color:#82b1ff;">Giro de calibración (360° en el sitio)</p>
     <div class="input-group"><label>Velocidad del giro (PWM, 100-255):</label><input type="number" id="calibVelocidad" min="100" max="255"></div>
@@ -486,6 +487,7 @@
             document.getElementById('rectoPerdida').value = data.rectoPerdida;
             document.getElementById('vMinima').value = data.vMinima;
             document.getElementById('bifConfirm').value = data.bifConfirm;
+            document.getElementById('bifAprox').value = data.bifAprox;
             document.getElementById('calibVelocidad').value = data.calibVelocidad;
             document.getElementById('calibKick').value = data.calibKick;
             document.getElementById('calibGiroMax').value = data.calibGiroMax;
@@ -661,13 +663,14 @@
       let rectoPerdida = document.getElementById('rectoPerdida').value;
       let vMinima = document.getElementById('vMinima').value;
       let bifConfirm = document.getElementById('bifConfirm').value;
+      let bifAprox = document.getElementById('bifAprox').value;
       let calibVelocidad = document.getElementById('calibVelocidad').value;
       let calibKick = document.getElementById('calibKick').value;
       let calibGiroMax = document.getElementById('calibGiroMax').value;
       let calibPasadas = document.getElementById('calibPasadas').value;
       let calibVueltas = document.getElementById('calibVueltas').value;
 
-      fetch(`/actualizar?kp=${kp}&ki=${ki}&kd=${kd}&vBase=${vBase}&vMax=${vMax}&vBaseRapida=${vBaseRapida}&vMaxRapida=${vMaxRapida}&balance=${balance}&fPwm=${fPwm}&umbral=${umbral}&bNeo=${bNeo}&bTCS=${bTCS}&margenColor=${margenColor}&confirmColor=${confirmColor}&intervaloColor=${intervaloColor}&frenoCurva=${frenoCurva}&perdidaLinea=${perdidaLinea}&rectoPerdida=${rectoPerdida}&vMinima=${vMinima}&bifConfirm=${bifConfirm}&calibVelocidad=${calibVelocidad}&calibKick=${calibKick}&calibGiroMax=${calibGiroMax}&calibPasadas=${calibPasadas}&calibVueltas=${calibVueltas}`, { method: 'POST' })
+      fetch(`/actualizar?kp=${kp}&ki=${ki}&kd=${kd}&vBase=${vBase}&vMax=${vMax}&vBaseRapida=${vBaseRapida}&vMaxRapida=${vMaxRapida}&balance=${balance}&fPwm=${fPwm}&umbral=${umbral}&bNeo=${bNeo}&bTCS=${bTCS}&margenColor=${margenColor}&confirmColor=${confirmColor}&intervaloColor=${intervaloColor}&frenoCurva=${frenoCurva}&perdidaLinea=${perdidaLinea}&rectoPerdida=${rectoPerdida}&vMinima=${vMinima}&bifConfirm=${bifConfirm}&bifAprox=${bifAprox}&calibVelocidad=${calibVelocidad}&calibKick=${calibKick}&calibGiroMax=${calibGiroMax}&calibPasadas=${calibPasadas}&calibVueltas=${calibVueltas}`, { method: 'POST' })
         .then(res => res.text().then(texto => alert(res.ok
           ? 'Parámetros guardados permanentemente en la Raspberry Pi (config.json)'
           : 'Rechazado: ' + texto)));

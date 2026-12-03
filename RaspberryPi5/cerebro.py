@@ -61,7 +61,13 @@ BIF_REARME         = 1.0    # s sin hueco para poder contar otra bifurcación (c
 # marca (o la de la izquierda si no hubo marca) sin detenerse: ignora los sensores del otro lado, así
 # el PID lo mete en la rama elegida, y cuando la otra rama sale de su vista recupera la velocidad normal.
 BIF_MARCA_CONFIRMACION = 0.020  # s que la marca debe verse seguida (filtra el ruido de un sensor)
-BIF_APROX_MAX          = 6.0    # s sin hallar la Y tras la marca: se olvida la marca y vuelve a la velocidad normal
+# Tras tomar una rama, las dos ramas (paralelas) vuelven a unirse más adelante. Al unirse, la OTRA rama
+# entra en el campo del sensor exterior del lado contrario y parece una marca nueva, con lo que el carrito
+# bajaría a la velocidad mínima de todo el recorrido y tomaría la rama equivocada en la siguiente Y.
+# Por eso, tras cada rama se ignoran las marcas del lado contrario hasta que ese sensor ve la unión y la
+# supera (sube por encima del umbral y vuelve a bajar), o pasa BIF_UNION_MAX.
+BIF_UNION_MIN          = 0.5    # s tras la rama antes de dar por vista la unión (la cola de la separación no cuenta)
+BIF_UNION_MAX          = 10.0   # s máximos esperando la unión: si no la vio, vuelve a atender las marcas de ese lado
 BIF_RAMA_SALIDA        = 0.15   # s sin ver la otra rama para dar por tomada la rama elegida
 BIF_RAMA_MAX           = 1.5    # s máximos tomando la rama (por seguridad)
 BIF_EVENTOS_MAX        = 12     # Últimos eventos de bifurcación que guarda el dashboard (marcas, Y, ramas)
@@ -150,6 +156,7 @@ PARAMETROS_POR_DEFECTO = {
     "rectoPerdida": 300,    # ms que sigue recto sin corregir al perder la línea yendo centrado; 0 = off
     "vMinima": 90,          # PWM al acercarse a una bifurcación en Y tras ver la marca (30-255)
     "bifConfirm": 120,      # ms que debe durar un hueco débil para contar una Y (30-500); más = menos falsos
+    "bifAprox": 3000,       # ms máximos yendo a velocidad mínima tras una marca sin encontrar la Y (500-15000)
     "calibVelocidad": CALIB_VELOCIDAD,       # PWM del giro de calibración (100-255)
     "calibKick": CALIB_KICK_MS,              # ms de golpe de arranque (velocidad máxima del perfil rápido) al empezar a girar; 0 = off
     "calibGiroMax": CALIB_GIRO_MAX,          # ms máximos para completar todas las vueltas (2000-30000)
@@ -167,7 +174,7 @@ PARAMETROS_POR_DEFECTO = {
 # Parámetros de /actualizar que deben traer un número: un valor vacío o con letras se rechaza
 # entero en lugar de guardarse como 0 (un campo vacío del dashboard dejaría kp = 0 o vBase = 0)
 CLAVES_ENTERAS = ("umbral", "vBase", "vMax", "vBaseRapida", "vMaxRapida", "balance", "fPwm", "bNeo", "bTCS",
-                  "margenColor", "confirmColor", "intervaloColor", "frenoCurva", "perdidaLinea", "rectoPerdida", "vMinima", "bifConfirm",
+                  "margenColor", "confirmColor", "intervaloColor", "frenoCurva", "perdidaLinea", "rectoPerdida", "vMinima", "bifConfirm", "bifAprox",
                   "calibVelocidad", "calibKick", "calibGiroMax", "calibPasadas", "calibVueltas",
                   "activo", "calibrar", "giros", "rapido", "colores", "borrarColores", "borrarBifurcaciones")
 CLAVES_REALES = ("kp", "ki", "kd")
@@ -265,6 +272,10 @@ class Cerebro:
         self.direccionProximoGiro = -1
         self.velocidadMinima = 90        # PWM al acercarse a una bifurcación en Y (dashboard)
         self.bifConfirmMs = 120          # ms que debe durar un hueco débil para contar una Y (dashboard)
+        self.bifAproxMs = 3000           # ms máximos de aproximación lenta tras una marca sin hallar la Y (dashboard)
+        self.ignorarMarcaLado = None     # Tras una rama, lado de las marcas que se ignoran hasta pasar la unión
+        self.ignorarDesde = 0.0
+        self.ignorarVista = False        # El sensor de ese lado ya vio la unión (falta que la supere)
         self.bifEventos = []             # Últimos eventos de bifurcación (texto) para diagnosticar en pista
         self.bifT0 = None                # Instante del primer evento de la carrera: los tiempos salen relativos
         self.marcaLado = None            # Lado de la marca que se está viendo (-1 izq, +1 der) y desde cuándo
@@ -420,6 +431,7 @@ class Cerebro:
         self.tiempoRectoPerdida = constrain(leer("rectoPerdida", int), 0, 2000)
         self.velocidadMinima = constrain(leer("vMinima", int), 30, 255)
         self.bifConfirmMs = constrain(leer("bifConfirm", int), 30, 500)
+        self.bifAproxMs = constrain(leer("bifAprox", int), 500, 15000)
         self.calibVelocidad = constrain(leer("calibVelocidad", int), 100, 255)
         self.calibKickMs = constrain(leer("calibKick", int), 0, 300)
         self.calibGiroMaxMs = constrain(leer("calibGiroMax", int), 2000, 30000)
@@ -484,6 +496,7 @@ class Cerebro:
             "rectoPerdida": self.tiempoRectoPerdida,
             "vMinima": self.velocidadMinima,
             "bifConfirm": self.bifConfirmMs,
+            "bifAprox": self.bifAproxMs,
             "calibVelocidad": self.calibVelocidad,
             "calibKick": self.calibKickMs,
             "calibGiroMax": self.calibGiroMaxMs,
@@ -863,6 +876,8 @@ class Cerebro:
         self.ramaPorMarca = False
         self.ramaSinHuecoDesde = None
         self.direccionProximoGiro = BIF_DIRECCION_DEFECTO
+        self.ignorarMarcaLado = None
+        self.ignorarVista = False
 
     def procesarMarcaBifurcacion(self, extIzq, extDer, ahora):
         """Marca negra previa a la Y: un sensor exterior por encima de su umbral, seguido
@@ -870,6 +885,24 @@ class Cerebro:
         Si ven marca los dos a la vez (una línea que cruza) es ambiguo y se ignora."""
         umbralIzq, umbralDer = self.umbralesExteriores()
         izq, der = extIzq > umbralIzq, extDer > umbralDer
+        if self.ignorarMarcaLado is not None:
+            # Esperando la unión de las ramas: las marcas del lado contrario a la rama tomada no valen
+            transcurrido = ahora - self.ignorarDesde
+            nombre = "izquierda" if self.ignorarMarcaLado == -1 else "derecha"
+            sobre = izq if self.ignorarMarcaLado == -1 else der
+            if transcurrido > BIF_UNION_MAX:
+                self.anotarEventoBif(f"No vio la unión de las ramas en {BIF_UNION_MAX:.0f} s: vuelve a atender las marcas de la {nombre}", ahora)
+                self.ignorarMarcaLado = None
+            elif transcurrido >= BIF_UNION_MIN:
+                if sobre:
+                    self.ignorarVista = True
+                elif self.ignorarVista:
+                    self.anotarEventoBif(f"Unión de las ramas vista y superada (sensor {nombre}): ya no la confunde con una marca", ahora)
+                    self.ignorarMarcaLado = None
+            if self.ignorarMarcaLado == -1:
+                izq = False
+            elif self.ignorarMarcaLado == 1:
+                der = False
         lado = -1 if (izq and not der) else (1 if (der and not izq) else 0)
         if lado == 0:
             self.marcaLado = None
@@ -887,7 +920,7 @@ class Cerebro:
 
     def gestionarBifurcacion(self, yDetectada, ahora):
         """Aproximación (velocidad mínima) -> Y detectada -> toma de la rama -> vuelta a la velocidad normal."""
-        if self.aproximando and ahora - self.inicioAproximacion > BIF_APROX_MAX:
+        if self.aproximando and ahora - self.inicioAproximacion > self.bifAproxMs / 1000:
             print("! Marca de bifurcación sin Y: se olvida y vuelve a la velocidad normal.")
             self.anotarEventoBif("Marca sin Y: se olvida", ahora)
             self.reiniciarAproximacion()
@@ -908,7 +941,12 @@ class Cerebro:
             terminada = (self.ramaSinHuecoDesde is not None and ahora - self.ramaSinHuecoDesde >= BIF_RAMA_SALIDA)
             if terminada or ahora - self.inicioRama >= BIF_RAMA_MAX:
                 self.anotarEventoBif("Rama tomada" if terminada else "Rama: tiempo máximo", ahora)
+                lado = self.ramaDireccion
                 self.reiniciarAproximacion()     # Rama tomada: velocidad normal y de nuevo sin marca (izquierda por defecto)
+                # Las ramas se vuelven a unir: la rama que no se tomó aparecerá en el sensor del lado contrario
+                self.ignorarMarcaLado = -lado
+                self.ignorarDesde = ahora
+                self.ignorarVista = False
 
     def estadoBifurcacion(self):
         lado = {-1: "IZQUIERDA", 1: "DERECHA"}
@@ -918,6 +956,8 @@ class Cerebro:
             return f"TOMANDO LA RAMA {lado[self.ramaDireccion]} ({'marca' if self.ramaPorMarca else 'por defecto'})"
         if self.aproximando:
             return f"APROXIMANDO A LA Y (marca {lado[self.direccionProximoGiro]}, vel. mínima)"
+        if self.ignorarMarcaLado is not None:
+            return f"SIGUIENDO LA LÍNEA (esperando la unión de las ramas: ignora marcas de la {lado[self.ignorarMarcaLado]})"
         return "SIGUIENDO LA LÍNEA"
 
     def reiniciarBifurcaciones(self):
@@ -1310,6 +1350,7 @@ class Cerebro:
                 "rectoPerdida": self.tiempoRectoPerdida,
                 "vMinima": self.velocidadMinima,
                 "bifConfirm": self.bifConfirmMs,
+                "bifAprox": self.bifAproxMs,
                 "bifEventos": list(self.bifEventos),
                 "bifEstado": self.estadoBifurcacion(),
                 "rectosSinLinea": self.rectosSinLinea,
@@ -1477,6 +1518,9 @@ class Cerebro:
                 huboCambioParametros = True
             if "bifConfirm" in args:
                 self.bifConfirmMs = constrain(aEntero(args["bifConfirm"]), 30, 500)
+                huboCambioParametros = True
+            if "bifAprox" in args:
+                self.bifAproxMs = constrain(aEntero(args["bifAprox"]), 500, 15000)
                 huboCambioParametros = True
             if "calibVelocidad" in args:
                 self.calibVelocidad = constrain(aEntero(args["calibVelocidad"]), 100, 255)

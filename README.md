@@ -18,7 +18,7 @@ Las dos placas se comunican por **UART a 460800 baudios** con un protocolo de te
 ## Características
 
 - **PID a 100 Hz**: el ESP32 envía los 7 sensores IR cada 10 ms y la Pi responde con las velocidades de los motores.
-- **Bifurcaciones en Y con marca**: una marca negra previa (sensores exteriores) indica el lado; al verla el carrito baja a `vMinima`, al encontrar la Y toma esa rama sin detenerse (izquierda si no hubo marca) y recupera la velocidad. Botón para activar o desactivar la detección. Ver [`FUNCIONAMIENTO.md`, sección 5.3c](RaspberryPi5/FUNCIONAMIENTO.md).
+- **Bifurcaciones en Y con marca**: una marca negra previa (sensores exteriores) indica el lado; al verla el carrito baja a `vMinima`, al encontrar la Y toma esa rama sin detenerse (izquierda si no hubo marca) y recupera la velocidad; si las ramas se vuelven a unir, ignora la unión para no confundirla con otra marca. Botón para activar o desactivar la detección. Ver [`FUNCIONAMIENTO.md`, sección 5.3c](RaspberryPi5/FUNCIONAMIENTO.md).
 - **Dos perfiles de velocidad** (normal y rápido), cada uno con su velocidad base y su velocidad máxima, seleccionables desde el dashboard. En el rápido, un **freno en curvas** opcional baja la velocidad según el error.
 - **Calibración antes de cada intento**: el carrito gira sobre sí mismo, mide el mínimo y el máximo de cada sensor exterior y fija un umbral propio para cada uno.
 - **Giro no bloqueante**: la maniobra en la intersección es una máquina de estados; el dashboard y el botón PARAR funcionan durante el giro.

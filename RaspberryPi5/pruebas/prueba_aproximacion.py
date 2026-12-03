@@ -61,7 +61,7 @@ m, t = ver(c, UNA_RAMA, t, t + 0.1)
 assert c.ramaDireccion == 1                               # aún no da por tomada la rama (0,25 s sin hueco)
 m, t = ver(c, UNA_RAMA, t, t + 0.3)
 assert c.ramaDireccion is None and m == (BASE, BASE) and c.direccionProximoGiro == -1, (c.ramaDireccion, m)
-assert c.estadoBifurcacion() == "SIGUIENDO LA LÍNEA" and c.robotActivo
+assert c.estadoBifurcacion().startswith("SIGUIENDO LA LÍNEA") and c.robotActivo
 print("Y CON MARCA DERECHA OK")
 
 # --- La máscara solo vale mientras se ven las dos ramas: sin hueco el PID usa todos los sensores ---
@@ -72,6 +72,95 @@ assert c.ramaDireccion == 1
 m, t = ver(c, (0, 1, 1, 0, 0), t, t + 0.05)               # sin hueco, línea hacia la izquierda: corrige hacia ella
 assert c.ramaDireccion == 1 and m[0] < m[1], m
 print("MÁSCARA SOLO CON HUECO OK")
+
+# --- Circuito: la Y se abre en dos ramas paralelas que vuelven a unirse. Al unirse, la rama que no se
+# tomó entra en el sensor exterior del lado contrario y NO debe confundirse con una marca nueva ---
+def tomar_rama_derecha(c, t):
+    m, t = ver(c, CENTRO, t, t + 0.3, extD=MARCA)          # marca derecha
+    m, t = hasta_la_y(c, t)                                # la Y: toma la derecha
+    m, t = ver(c, UNA_RAMA, t, t + 0.3)                    # rama tomada
+    assert c.ramaDireccion is None
+    return t
+
+c = nuevo()
+ver(c, CENTRO, 0.0, 0.3)
+t = tomar_rama_derecha(c, 0.3)
+assert c.ignorarMarcaLado == -1 and "ignora marcas de la IZQUIERDA" in c.estadoBifurcacion()
+m, t = ver(c, UNA_RAMA, t, t + 1.0)                        # tramo paralelo
+m, t = ver(c, UNA_RAMA, t, t + 0.4, extI=MARCA)            # unión: la otra rama pasa bajo el exterior izquierdo
+assert not c.aproximando and m == (BASE, BASE), (c.aproximando, m)     # no baja la velocidad
+assert c.direccionProximoGiro == -1 and c.ignorarMarcaLado == -1 and c.ignorarVista
+m, t = ver(c, UNA_RAMA, t, t + 0.1)                        # la unión ya pasó
+assert c.ignorarMarcaLado is None and "Unión" in c.bifEventos[-1]
+m, t = ver(c, UNA_RAMA, t, t + 2.0)                        # recorrido circular hasta la Y inicial: velocidad normal
+assert not c.aproximando and m == (BASE, BASE)
+# Una marca izquierda de verdad antes de la siguiente Y sí vale
+m, t = ver(c, UNA_RAMA, t, t + 0.1, extI=MARCA)
+assert c.aproximando and c.direccionProximoGiro == -1 and m == (90, 90)
+m, t = hasta_la_y(c, t)
+assert c.ramaDireccion == -1                               # y toma la izquierda por la marca, no por la unión
+print("CIRCUITO: UNIÓN IGNORADA OK")
+
+# La cola de la separación (el exterior contrario aún ve la otra rama justo después de la Y) no cuenta como unión vista
+c = nuevo()
+ver(c, CENTRO, 0.0, 0.3)
+t = tomar_rama_derecha(c, 0.3)
+m, t = ver(c, UNA_RAMA, t, t + 0.2, extI=MARCA)           # cola: antes de BIF_UNION_MIN
+m, t = ver(c, UNA_RAMA, t, t + 0.1)                        # y se apaga
+assert c.ignorarMarcaLado == -1 and not c.ignorarVista     # sigue esperando la unión de verdad
+m, t = ver(c, UNA_RAMA, t, t + 1.0)
+m, t = ver(c, UNA_RAMA, t, t + 0.4, extI=MARCA)           # la unión real
+assert not c.aproximando and m == (BASE, BASE)
+m, t = ver(c, UNA_RAMA, t, t + 0.1)
+assert c.ignorarMarcaLado is None
+print("CIRCUITO: COLA DE LA SEPARACIÓN OK")
+
+# Si el sensor sigue viendo la otra rama todo el tramo paralelo, se supera igual cuando se une
+c = nuevo()
+ver(c, CENTRO, 0.0, 0.3)
+t = tomar_rama_derecha(c, 0.3)
+m, t = ver(c, UNA_RAMA, t, t + 2.0, extI=MARCA)
+assert not c.aproximando and c.ignorarVista and m == (BASE, BASE)
+m, t = ver(c, UNA_RAMA, t, t + 0.1)
+assert c.ignorarMarcaLado is None
+print("CIRCUITO: RAMAS MUY PEGADAS OK")
+
+# Las marcas del MISMO lado de la rama tomada sí valen, y por defecto (sin marca) a la izquierda se ignora la derecha
+c = nuevo()
+ver(c, CENTRO, 0.0, 0.3)
+t = tomar_rama_derecha(c, 0.3)
+m, t = ver(c, UNA_RAMA, t, t + 0.1, extD=MARCA)
+assert c.aproximando and c.direccionProximoGiro == 1 and m == (90, 90)
+c = nuevo()
+m, t = hasta_la_y(c, 0.0)                                  # sin marca: izquierda por defecto
+m, t = ver(c, UNA_RAMA, t, t + 0.3)
+assert c.ignorarMarcaLado == 1
+m, t = ver(c, UNA_RAMA, t, t + 1.0, extD=MARCA)
+assert not c.aproximando and m == (BASE, BASE)
+print("CIRCUITO: LADOS OK")
+
+# Si nunca ve la unión, tras BIF_UNION_MAX vuelve a atender las marcas de ese lado
+c = nuevo()
+ver(c, CENTRO, 0.0, 0.3)
+t = tomar_rama_derecha(c, 0.3)
+m, t = ver(c, UNA_RAMA, t, t + cb.BIF_UNION_MAX + 0.5, paso=0.05)
+m, t = ver(c, UNA_RAMA, t, t + 0.1, extI=MARCA)
+assert c.aproximando and c.direccionProximoGiro == -1 and "No vio la unión" in " ".join(c.bifEventos)
+print("CIRCUITO: SIN UNIÓN OK")
+
+# --- bifAprox: límites, persistencia, vacíos, y el efecto de acortarlo ---
+c = nuevo()
+c.actualizar({"bifAprox": "1"}); assert c.bifAproxMs == 500
+c.actualizar({"bifAprox": "99999"}); assert c.bifAproxMs == 15000
+c.actualizar({"bifAprox": "1500"}); assert cb.Cerebro(c.archivoConfig).bifAproxMs == 1500
+error = c.actualizar({"bifAprox": "", "kp": "9"})
+assert error and "bifAprox" in error and c.bifAproxMs == 1500
+ver(c, CENTRO, 0.0, 0.3)
+m, t = ver(c, CENTRO, 0.3, 0.4, extD=MARCA)
+assert c.aproximando
+m, t = ver(c, CENTRO, t, t + 1.7, paso=0.05)
+assert not c.aproximando and m == (BASE, BASE)             # a los 1,5 s olvida la marca
+print("BIFAPROX OK")
 
 # --- Marca izquierda: toma la izquierda ---
 c = nuevo()
@@ -110,12 +199,13 @@ m, t = ver(c, CENTRO, t, t + 0.2, extI=MARCA, extD=MARCA)
 assert not c.aproximando and m == (BASE, BASE)
 print("RUIDO Y AMBIGÜEDAD OK")
 
-# --- Marca sin Y: pasados BIF_APROX_MAX se olvida y vuelve a la velocidad normal ---
+# --- Marca sin Y: pasados bifAprox ms (3 s por defecto) se olvida y vuelve a la velocidad normal ---
 c = nuevo()
 ver(c, CENTRO, 0.0, 0.3)
 m, t = ver(c, CENTRO, 0.3, 0.4, extD=MARCA)
 assert c.aproximando
-m, t = ver(c, CENTRO, t, t + cb.BIF_APROX_MAX - 0.5, paso=0.05)
+assert c.bifAproxMs == 3000 and c.estado()["bifAprox"] == 3000
+m, t = ver(c, CENTRO, t, t + 2.5, paso=0.05)
 assert c.aproximando and m == (90, 90)
 m, t = ver(c, CENTRO, t, t + 1.0, paso=0.05)
 assert not c.aproximando and m == (BASE, BASE) and c.direccionProximoGiro == -1

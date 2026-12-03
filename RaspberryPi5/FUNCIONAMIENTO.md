@@ -304,9 +304,10 @@ El contador (`conteoBifurcaciones`, en `/estado` como `bifurcaciones`, y el patr
 Antes de cada Y hay una **marca negra** en el suelo, a la izquierda o a la derecha, que ven los sensores exteriores (leen por encima de su umbral calibrado; la calibración de la sección 5.5 fija el umbral). La marca decide qué rama tomar:
 
 1. **Marca:** un sensor exterior por encima de su umbral durante `BIF_MARCA_CONFIRMACION` (20 ms). Si lo ven los dos a la vez (una línea que cruza) es ambiguo y se ignora. La marca fija `direccionProximoGiro` (izquierda `-1`, derecha `+1`).
-2. **Aproximación:** el carrito **baja a la velocidad mínima** (`vMinima`, PWM, 90 por defecto) sin dejar de seguir la línea con el PID. Nunca sube por encima de la velocidad del perfil. Si pasan `BIF_APROX_MAX` (6 s) sin encontrar la Y, olvida la marca y vuelve a la velocidad normal.
+2. **Aproximación:** el carrito **baja a la velocidad mínima** (`vMinima`, PWM, 90 por defecto) sin dejar de seguir la línea con el PID. Nunca sube por encima de la velocidad del perfil. Si pasan `bifAprox` ms (parámetro del dashboard, 500–15000, **3000** por defecto) sin encontrar la Y, olvida la marca y vuelve a la velocidad normal; súbelo si entre la marca y la Y hay mucho tramo.
 3. **Y encontrada** (sección 5.3b): toma la rama del lado de la marca. Si no hubo marca, toma la de la **izquierda** (`BIF_DIRECCION_DEFECTO`). No se detiene ni gira en el sitio: durante la rama **ignora los sensores del lado contrario** (los dos de la izquierda para ir a la derecha y al revés) **solo mientras ve las dos ramas** (hay hueco); sin hueco usa todos los sensores, así un falso positivo no deja al carrito medio ciego. El mismo PID lo mete en la rama elegida. Sigue a velocidad mínima mientras gira.
 4. **Rama tomada:** cuando la otra rama lleva `BIF_RAMA_SALIDA` (0,15 s) fuera de la vista (o pasan `BIF_RAMA_MAX`, 1,5 s), recupera la velocidad normal y vuelve a "sin marca" (izquierda por defecto para la próxima Y).
+5. **Unión de las ramas (circuito):** si las dos ramas corren en paralelo y vuelven a unirse, al llegar a la unión el sensor exterior del lado **contrario** a la rama tomada ve la otra rama y parecería una marca nueva (el carrito bajaría a `vMinima` hasta la siguiente Y y elegiría mal el lado). Por eso, al terminar la rama, **se ignoran las marcas de ese lado contrario** hasta pasar la unión: pasados `BIF_UNION_MIN` (0,5 s, así la cola de la separación no cuenta) basta que el exterior contrario se encienda (unión vista) y vuelva a apagarse; si nunca la ve, a los `BIF_UNION_MAX` (10 s) vuelve a atender las marcas de ese lado. Las marcas del mismo lado de la rama tomada siempre valen. Mientras ignora, el *Estado* dice `SIGUIENDO LA LÍNEA (esperando la unión de las ramas: ignora marcas de la IZQUIERDA)` y el registro de eventos anota `Unión de las ramas vista y superada`.
 
 El dashboard muestra el *Estado*: `SIGUIENDO LA LÍNEA`, `APROXIMANDO A LA Y (marca DERECHA, vel. mínima)`, `TOMANDO LA RAMA DERECHA (marca)` o `DETECCIÓN DESACTIVADA`.
 
@@ -558,6 +559,7 @@ Parámetros de `/actualizar` (los mismos que antes):
 | `giros` (0/1) | Activa o desactiva la detección y toma de bifurcaciones en Y (botón DETECCIÓN DE BIFURCACIONES; activada por defecto) | Sí |
 | `bifConfirm` | Milisegundos que debe durar un hueco débil para contar una Y (30–500, 120 por defecto; sección 5.3b) | Sí |
 | `vMinima` | PWM al acercarse a una bifurcación Y tras ver la marca (30–255, 90 por defecto; sección 5.3c) | Sí |
+| `bifAprox` | Milisegundos máximos a velocidad mínima tras la marca si no llega la Y (500–15000, 3000 por defecto; sección 5.3c) | Sí |
 | `borrarBifurcaciones` (1) | Pone a cero el contador de bifurcaciones en Y | No |
 | `umbral` | Umbral manual de los sensores analógicos, usado solo mientras no hay calibración | Sí |
 | `kp`, `ki`, `kd` | Constantes del PID | Sí |
@@ -596,6 +598,7 @@ Valores por defecto (primer arranque o archivo borrado), los mismos que tenía l
 | `giros` | true |
 | `vMinima` | 90 |
 | `bifConfirm` | 120 (ms) |
+| `bifAprox` | 3000 (ms) |
 | `umbral` | 2000 |
 | `bNeo` | 255 |
 | `bTCS` | 255 (antes 180) |
