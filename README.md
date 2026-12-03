@@ -110,7 +110,7 @@ velDer = (velocidadBase - balance) - correccion      → limitadas a ±velocidad
 
 La maniobra de giro pasa por `PARADA` (100 ms) → `AVANCE` (150 ms) → `CIEGO` (250 ms) → `BUSQUEDA` (hasta que el sensor central ve línea, máx. 2 s).
 
-La calibración gira el carrito sobre sí mismo a PWM 180 (el mínimo para vencer su inercia, sin importar el perfil) (izquierda, derecha, izquierda) para que los dos sensores exteriores crucen la línea. Al cerrar cada ciclo comprueba si los dos sensores tienen suficiente contraste. Si es así, el umbral de cada uno pasa a ser el punto medio entre su mínimo y su máximo. Si no lo consigue en 6 ciclos, falla. Los detalles y las constantes `CALIB_*` están en [`FUNCIONAMIENTO.md`, sección 5.5](RaspberryPi5/FUNCIONAMIENTO.md#55-calibración-de-los-sensores-exteriores).
+La calibración gira el carrito **360° sobre sí mismo** hacia la izquierda a PWM 180 (el mínimo para vencer su inercia, sin importar el perfil), para que los dos sensores exteriores crucen la línea. La vuelta se detecta con el sensor central (cuenta las veces que vuelve a ver la línea), así que no depende de cuánto patinen las ruedas. Al terminar comprueba si los dos sensores tienen suficiente contraste: si es así, el umbral de cada uno pasa a ser el punto medio entre su mínimo y su máximo; si no, falla. Los detalles y los parámetros están en [`FUNCIONAMIENTO.md`, sección 5.5](RaspberryPi5/FUNCIONAMIENTO.md#55-calibración-de-los-sensores-exteriores).
 
 ---
 
@@ -399,10 +399,11 @@ Haz todo con el carrito **DETENIDO** (NeoPixel rojo) salvo donde se indique.
 Los sensores exteriores se calibran solos, y hay que hacerlo **antes de cada intento**: INICIAR no funciona sin una calibración correcta y cada calibración sirve para un solo INICIAR.
 
 1. Coloca el carrito **sobre la línea, centrado**, con espacio libre para girar sobre sí mismo.
-2. Pulsa **CALIBRAR SENSORES EXTERIORES**. El NeoPixel se pone **azul** y el estado dice **CALIBRANDO SENSORES**: el carrito gira a izquierda y derecha unas pocas veces (unos 2–3 s) y vuelve a donde empezó.
+2. Pulsa **CALIBRAR SENSORES EXTERIORES**. El NeoPixel se pone **azul** y el estado dice **CALIBRANDO SENSORES**: el carrito da una vuelta completa de 360° sobre sí mismo (unos 1–3 s) y queda casi donde empezó. Necesita la línea **bajo el sensor central al empezar**, en un tramo recto y con espacio libre alrededor.
 3. Al terminar, el recuadro de calibración muestra el mínimo, el máximo y el umbral de cada sensor:
    - **OK (lista para INICIAR)**: correcto.
-   - **FALLÓ: poco contraste (izq X, der Y…)**: algún sensor no vio bien la línea. Comprueba que el carrito estaba centrado sobre la línea y repite. Si falla siempre en el mismo sensor, el giro es demasiado corto: sube **Tramo hacia cada lado** en *Giro de calibración* del dashboard (ver [`FUNCIONAMIENTO.md`, sección 5.5](RaspberryPi5/FUNCIONAMIENTO.md#55-calibración-de-los-sensores-exteriores)); no hace falta reiniciar. Si el carrito patina, el giro se agranda solo, y *Último giro de calibración* te dice cuánto necesitó.
+   - **FALLÓ: poco contraste (izq X, der Y…)**: la vuelta se completó pero algún sensor exterior no vio diferencia entre la línea y el fondo: revisa su altura y sensibilidad.
+   - **FALLÓ: no completó la vuelta (X de Y pasadas)**: el carrito no está sobre la línea, gira muy poco (sube **Velocidad del giro** en *Giro de calibración*) o solo hay línea delante (pon **Pasadas por la línea** en 1). Ver [`FUNCIONAMIENTO.md`, sección 5.5](RaspberryPi5/FUNCIONAMIENTO.md#55-calibración-de-los-sensores-exteriores). Los cambios del dashboard valen al momento, sin reiniciar; *Último giro de calibración* muestra lo que tardó la vuelta y el contraste.
 4. Comprueba que los recuadros **MEM. IZQ** y **MEM. DER** se iluminan al pasar sobre una marca de bifurcación.
 
 El campo **Umbral manual** solo se usa mientras no hay ninguna calibración (por ejemplo, justo después de encender).
@@ -463,7 +464,7 @@ Los valores guardados quedan en `~/seguidor/config.json` y se conservan entre re
 3. **Abrir el dashboard** en `http://seguidor.local/` y comprobar **Enlace ESP32: CONECTADO**. Si la Pi no encontró ninguna red conocida, conéctate a su red **`Seguidor-Config`** y abre `http://10.42.0.1/` (Parte 8).
 4. **Colocar el carrito** sobre la línea, con el sensor central encima.
 5. **Revisar** que **BIFURCACIONES** y **LECTURA DE COLORES** están como quieres para esta pista (con la lectura de colores desactivada, los colores no hacen nada y no hay que asignar acciones) y elegir el perfil con el botón **PERFIL** (NORMAL o RÁPIDO; el botón muestra la base y la máxima del perfil activo).
-6. **CALIBRAR**: el NeoPixel se pone **azul**, el carrito gira a ambos lados y vuelve. Espera a que la calibración diga **OK (lista para INICIAR)** (Parte 9.2).
+6. **CALIBRAR**: el NeoPixel se pone **azul**, el carrito da una vuelta de 360° sobre sí mismo. Espera a que la calibración diga **OK (lista para INICIAR)** (Parte 9.2).
 7. **INICIAR**: se abre el panel **Acción para cada color**, con un desplegable para ROJO, VERDE y AZUL. Elige en cada uno:
    - **Cambiar perfil normal/rápido**: alterna entre los dos perfiles de velocidad y sigue sin parar.
    - **Detenerse 10 s**: para 10 s y continúa. Aunque la lectura parpadee en el borde de la marca, no vuelve a frenar sobre la misma marca.
@@ -533,8 +534,8 @@ Copiar solo esos archivos conserva tu `config.json` (los ajustes) y el `seguidor
 | Las referencias de color desaparecieron, o los colores no hacen nada | Se cambió el **Brillo TCS LED**: al cambiarlo, las referencias se borran solas y, sin ellas, los colores no disparan acciones. Vuelve a guardarlas con el brillo nuevo. |
 | El carrito no reacciona a una marca de color | Mira en el dashboard el desvío de la marca: si sale **FUERA**, sube el **Margen de color** o vuelve a guardar su referencia. A velocidad alta la marca tiene que verse en varias lecturas seguidas (cada 100 ms): baja **Lecturas seguidas para confirmar**, haz la marca más larga o prueba con el perfil normal. |
 | Sigue habiendo colores falsos (sobre todo VERDE o AZUL) | Mira qué desvío marca la lectura falsa y baja el **Margen de color** por debajo de ese valor (sin dejar fuera las marcas reales), o sube **Lecturas seguidas para confirmar**. |
-| La calibración dice **FALLÓ: poco contraste** | El carrito no estaba centrado sobre la línea, estaba en el aire, o el giro es demasiado corto para que el sensor cruce la línea: sube `CALIB_TRAMO` (Parte 9.2). |
-| Al calibrar, el carrito gira tanto que se sale de la línea | Baja `CALIB_TRAMO` o `CALIB_VELOCIDAD` en `cerebro.py` y reinicia el servicio. |
+| La calibración dice **FALLÓ: poco contraste** | La vuelta se completó pero un sensor exterior no vio diferencia entre la línea y el fondo (o el carrito estaba en el aire). Revisa la altura y la sensibilidad de los sensores exteriores (Parte 9.2). |
+| Al calibrar, el carrito gira tanto que se sale de la línea | Baja **Velocidad del giro** en *Giro de calibración* (dashboard). Si queda girado unos grados al terminar, es la inercia: prueba una velocidad menor. |
 | Una rueda gira hacia atrás | Intercambia los dos cables de ese motor en el driver (Parte 9.4). |
 | El carrito se aleja de la línea en vez de corregir | Motores izquierdo/derecho intercambiados, o sensores en orden incorrecto (Partes 9.1 y 9.4). |
 | Banner rojo con **BROWNOUT** | Caída de tensión en el ESP32 por los picos de los motores: revisa batería, regulador y masas. |
@@ -593,8 +594,9 @@ arduino-cli upload  --fqbn esp32:esp32:esp32s3 -p <COMx> ESP32_S3_Esclavo
 | `frenoCurva` | 0–100 | 0 | Perfil rápido: PWM que se resta a la base por cada unidad de \|error\| (0 = desactivado). No baja de la base del perfil normal |
 | `perdidaLinea` | 0–5000 ms | 1000 | Ms sin que ningún IR digital vea la línea tras los que el carrito se detiene (0 = desactivado). No cuenta en giros, pausa por color ni reversa |
 | `calibVelocidad` | 100–255 | 180 | PWM del giro de calibración |
-| `calibTramo` | 100–1500 ms | 300 | Tiempo girando hacia cada lado en la calibración. Si el carrito patina, el tramo crece solo hasta 3 veces este valor |
-| `calibKick` | 0–300 ms | 0 | Golpe de arranque a PWM 255 al inicio de cada tramo del giro (0 = desactivado) |
+| `calibKick` | 0–300 ms | 0 | Golpe de arranque a PWM 255 al empezar a girar (0 = desactivado) |
+| `calibGiroMax` | 2000–15000 ms | 6000 | Tiempo máximo para completar la vuelta de 360°; si se pasa, la calibración falla |
+| `calibPasadas` | 1–2 | 2 | Pasadas por la línea que dan una vuelta: 2 = línea delante y detrás del carrito, 1 = solo delante (inicio de pista) |
 | `guardarColor` | `FONDO`, `LINEA`, `ROJO`, `VERDE`, `AZUL` | — | Guarda la lectura actual como referencia de esa superficie (solo detenido) |
 | `borrarColores` | 1 | — | Borra las referencias de color (solo detenido) |
 

@@ -41,18 +41,18 @@ GIRO_CIEGO        = 0.250  # Girar a ciegas para salir de la línea actual
 GIRO_BUSQUEDA_MAX = 2.0    # Seguir girando hasta que el centro vea línea
 
 # --- CALIBRACIÓN DE LOS SENSORES EXTERIORES ---
-# El carrito gira sobre sí mismo para que los dos sensores exteriores crucen la
-# línea. Cada ciclo: izquierda 1 tramo, derecha 2 tramos e izquierda 1 tramo,
-# así termina centrado donde empezó.
-# CALIB_VELOCIDAD, CALIB_TRAMO y el golpe de arranque son los valores por defecto de tres
-# parámetros del dashboard (calibVelocidad, calibTramo, calibKick); aquí no se usan directamente
+# El carrito gira UNA VUELTA COMPLETA (360°) sobre sí mismo hacia la izquierda, así los dos sensores
+# exteriores cruzan la línea sí o sí. Sin giroscopio, la vuelta se detecta con el sensor central:
+# el carrito empieza sobre la línea y cada vez que la vuelve a ver (tras perderla) cuenta una pasada.
+# Con línea delante y detrás hay 2 pasadas por vuelta (a los 180° y a los 360°); si la línea solo
+# sigue hacia delante (inicio de pista) hay 1 (parámetro calibPasadas). Así no depende de cuánto patine.
+# Los CALIB_* siguientes son los valores por defecto de los parámetros del dashboard
+# (calibVelocidad, calibKick, calibGiroMax, calibPasadas)
 CALIB_VELOCIDAD     = 180   # PWM de las ruedas al girar (mínimo para vencer la inercia; no lo limita velocidadMax)
-CALIB_TRAMO         = 0.30  # s girando desde el centro hacia un lado
-CALIB_KICK_PWM      = 255   # PWM del golpe de arranque al inicio de cada tramo (si calibKick > 0)
-CALIB_CRECIMIENTO   = 1.3   # Si pasados CALIB_CICLOS_MIN ciclos aún no hay contraste (patinaje), el tramo crece por este factor
-CALIB_TRAMO_MAX_FACTOR = 3.0  # y nunca pasa de este múltiplo del tramo configurado
-CALIB_CICLOS_MIN    = 2     # Ciclos mínimos antes de dar la muestra por buena
-CALIB_CICLOS_MAX    = 6     # Si tras estos ciclos no hay contraste, la calibración falla
+CALIB_KICK_PWM      = 255   # PWM del golpe de arranque al empezar a girar (si calibKick > 0)
+CALIB_GIRO_MAX      = 6000  # ms máximos para completar la vuelta; si no, la calibración falla
+CALIB_PASADAS       = 2     # Pasadas por la línea que dan una vuelta completa (2 = línea delante y detrás)
+CALIB_REBOTE        = 0.030 # s sin ver la línea para que volver a verla cuente como una pasada nueva
 CALIB_CONTRASTE_MIN = 600   # Diferencia mínima entre máximo y mínimo de cada sensor (cuentas del ADC)
 
 # --- ACCIONES POR COLOR (sensor TCS34725) ---
@@ -113,8 +113,9 @@ PARAMETROS_POR_DEFECTO = {
     "frenoCurva": 0,        # Perfil rápido: PWM que se resta a la base por cada unidad de |error|
     "perdidaLinea": 1000,   # ms sin ver la línea (ningún sensor digital) tras los que el carrito se detiene; 0 = off
     "calibVelocidad": CALIB_VELOCIDAD,       # PWM del giro de calibración (100-255)
-    "calibTramo": int(CALIB_TRAMO * 1000),   # ms girando hacia cada lado en la calibración (100-1500)
-    "calibKick": 0,                          # ms de golpe de arranque (PWM 255) al inicio de cada tramo; 0 = off
+    "calibKick": 0,                          # ms de golpe de arranque (PWM 255) al empezar a girar; 0 = off
+    "calibGiroMax": CALIB_GIRO_MAX,          # ms máximos para completar la vuelta (2000-15000)
+    "calibPasadas": CALIB_PASADAS,           # pasadas por la línea por vuelta: 2 (delante y detrás) o 1 (solo delante)
     "colores": True,     # Lectura de colores activada: los colores disparan sus acciones
     # Wi-Fi (solo se editan en config.json; ver FUNCIONAMIENTO.md, sección 14)
     "wifiHotspotSsid": "Seguidor-Config",  # Red que crea la Pi si no encuentra ninguna conocida
@@ -128,7 +129,7 @@ PARAMETROS_POR_DEFECTO = {
 # entero en lugar de guardarse como 0 (un campo vacío del dashboard dejaría kp = 0 o vBase = 0)
 CLAVES_ENTERAS = ("umbral", "vBase", "vMax", "vBaseRapida", "vMaxRapida", "balance", "fPwm", "bNeo", "bTCS",
                   "margenColor", "confirmColor", "intervaloColor", "frenoCurva", "perdidaLinea",
-                  "calibVelocidad", "calibTramo", "calibKick",
+                  "calibVelocidad", "calibKick", "calibGiroMax", "calibPasadas",
                   "activo", "calibrar", "giros", "rapido", "colores", "borrarColores")
 CLAVES_REALES = ("kp", "ki", "kd")
 
@@ -228,14 +229,15 @@ class Cerebro:
         self.calibrando = False
         self.calibracionValida = False  # Una calibración correcta habilita un único INICIAR
         self.inicioCalibracion = 0.0
-        self.ciclosCalibracion = 0
         self.calibMin = [4095, 4095]    # [izquierdo, derecho]
         self.calibMax = [0, 0]
         self.calibVelocidad = CALIB_VELOCIDAD        # Parámetros del giro (dashboard)
-        self.calibTramoMs = int(CALIB_TRAMO * 1000)
         self.calibKickMs = 0
-        self.calibTramoActual = CALIB_TRAMO          # s; crece si el carrito patina y no cruza la línea
-        self.calibOffsetCiclo = 0.0                  # s desde inicioCalibracion hasta que empezó el ciclo actual
+        self.calibGiroMaxMs = CALIB_GIRO_MAX
+        self.calibPasadas = CALIB_PASADAS
+        self.calibViendo = None        # ¿El sensor central ve la línea? None = aún sin la primera trama
+        self.calibBajoDesde = None     # Desde cuándo no la ve
+        self.calibContadas = 0         # Pasadas por la línea desde que empezó a girar
         self.detalleCalibracion = ""
         self.umbralIzq = None           # None = sin calibrar: se usa umbralGiro
         self.umbralDer = None
@@ -350,8 +352,9 @@ class Cerebro:
         self.frenoCurva = constrain(leer("frenoCurva", int), 0, 100)
         self.tiempoPerdidaLinea = constrain(leer("perdidaLinea", int), 0, 5000)
         self.calibVelocidad = constrain(leer("calibVelocidad", int), 100, 255)
-        self.calibTramoMs = constrain(leer("calibTramo", int), 100, 1500)
         self.calibKickMs = constrain(leer("calibKick", int), 0, 300)
+        self.calibGiroMaxMs = constrain(leer("calibGiroMax", int), 2000, 15000)
+        self.calibPasadas = constrain(leer("calibPasadas", int), 1, 2)
         self.coloresHabilitados = leer("colores", bool)
         self.wifiHotspotSsid = str(leer("wifiHotspotSsid", str)).strip()[:32] or PARAMETROS_POR_DEFECTO["wifiHotspotSsid"]
         self.wifiHotspotClave = leer("wifiHotspotClave", str)
@@ -409,8 +412,9 @@ class Cerebro:
             "frenoCurva": self.frenoCurva,
             "perdidaLinea": self.tiempoPerdidaLinea,
             "calibVelocidad": self.calibVelocidad,
-            "calibTramo": self.calibTramoMs,
             "calibKick": self.calibKickMs,
+            "calibGiroMax": self.calibGiroMaxMs,
+            "calibPasadas": self.calibPasadas,
             "colores": self.coloresHabilitados,
             "wifiHotspotSsid": self.wifiHotspotSsid,
             "wifiHotspotClave": self.wifiHotspotClave,
@@ -656,7 +660,7 @@ class Cerebro:
         extIzq, irLatIzq, irCentIzq, irCentro, irCentDer, irLatDer, extDer = self.lecturasIR
 
         if self.calibrando:
-            return self.avanzarCalibracion(extIzq, extDer, ahora)
+            return self.avanzarCalibracion(extIzq, extDer, bool(irCentIzq or irCentro or irCentDer), ahora)
 
         if not self.robotActivo:
             self.faseGiro = None
@@ -799,59 +803,67 @@ class Cerebro:
         self.calibrando = True
         self.calibracionValida = False
         self.inicioCalibracion = ahora
-        self.ciclosCalibracion = 0
-        self.calibTramoActual = self.calibTramoMs / 1000   # Cada calibración empieza con el tramo configurado
-        self.calibOffsetCiclo = 0.0
+        self.calibViendo = None
+        self.calibBajoDesde = None
+        self.calibContadas = 0
         self.detalleCalibracion = ""
         self.calibMin = [4095, 4095]
         self.calibMax = [0, 0]
         self.resultadoCalibracion = "CALIBRANDO..."
         self.actualizarLEDEstado()
 
-    def avanzarCalibracion(self, extIzq, extDer, ahora):
+    def avanzarCalibracion(self, extIzq, extDer, viendoLinea, ahora):
+        """Un paso del giro de 360°. viendoLinea: alguno de los tres sensores centrales ve la línea."""
         for i, valor in enumerate((extIzq, extDer)):
             self.calibMin[i] = min(self.calibMin[i], valor)
             self.calibMax[i] = max(self.calibMax[i], valor)
 
         transcurrido = ahora - self.inicioCalibracion
-        tramo = self.calibTramoActual
-        enCiclo = transcurrido - self.calibOffsetCiclo
 
-        # Al cerrar cada ciclo el carrito vuelve a estar centrado: se evalúa la muestra
-        if enCiclo >= 4 * tramo:
-            self.ciclosCalibracion += 1
-            self.calibOffsetCiclo += 4 * tramo
-            ciclos = self.ciclosCalibracion
-            contrastes = [self.calibMax[i] - self.calibMin[i] for i in range(2)]
-            if ciclos >= CALIB_CICLOS_MIN and min(contrastes) >= CALIB_CONTRASTE_MIN:
-                self.terminarCalibracion(True)
+        if self.calibViendo is None:
+            # Primera trama: la vuelta se cuenta desde la línea, así que hay que empezar sobre ella
+            if not viendoLinea:
+                self.terminarCalibracion(False, "FALLÓ: el sensor central no ve la línea. Coloca el carrito sobre ella y repite")
                 return self.moverMotores(0, 0)
-            if ciclos >= CALIB_CICLOS_MAX:
-                self.terminarCalibracion(False)
-                return self.moverMotores(0, 0)
-            if ciclos >= CALIB_CICLOS_MIN:
-                # Aún sin contraste: el carrito gira menos de lo ordenado (patina). Un tramo más largo lo compensa
-                self.calibTramoActual = min(tramo * CALIB_CRECIMIENTO, self.calibTramoMs / 1000 * CALIB_TRAMO_MAX_FACTOR)
-                tramo = self.calibTramoActual
-            enCiclo = transcurrido - self.calibOffsetCiclo
+            self.calibViendo = True
+        elif viendoLinea and not self.calibViendo:
+            # Volvió a ver la línea. Una pérdida muy corta es parpadeo del sensor, no una pasada
+            if self.calibBajoDesde is not None and ahora - self.calibBajoDesde >= CALIB_REBOTE:
+                self.calibContadas += 1
+            self.calibViendo = True
+        elif not viendoLinea and self.calibViendo:
+            self.calibViendo = False
+            self.calibBajoDesde = ahora
 
-        # Cada ciclo: izquierda 1 tramo, derecha 2 tramos, izquierda 1 tramo
-        if tramo <= enCiclo < 3 * tramo:
-            sentido, inicioTramo = 1, tramo      # Derecha
-        else:
-            sentido, inicioTramo = -1, 0.0 if enCiclo < tramo else 3 * tramo  # Izquierda
-        # Golpe de arranque: PWM máximo al empezar cada tramo para vencer la inercia, luego la velocidad de giro
+        # Vuelta completa: se detiene en el borde de la línea, que es muy cerca de donde empezó
+        if self.calibContadas >= self.calibPasadas:
+            self.terminarCalibracion(None, transcurrido=transcurrido)
+            return self.moverMotores(0, 0)
+        if transcurrido >= self.calibGiroMaxMs / 1000:
+            self.terminarCalibracion(False, f"FALLÓ: no completó la vuelta en {self.calibGiroMaxMs} ms "
+                                            f"({self.calibContadas} de {self.calibPasadas} pasadas por la línea). "
+                                            "Revisa que haya línea delante y detrás, o ponlo en 1 pasada si es el inicio de la pista",
+                                     transcurrido=transcurrido)
+            return self.moverMotores(0, 0)
+
+        # Golpe de arranque: PWM máximo al empezar para vencer la inercia, luego la velocidad de giro
         velocidad = self.calibVelocidad
-        if self.calibKickMs > 0 and enCiclo - inicioTramo < self.calibKickMs / 1000:
+        if self.calibKickMs > 0 and transcurrido < self.calibKickMs / 1000:
             velocidad = CALIB_KICK_PWM
-        # Sin moverMotores(): el giro de calibración no depende de la velocidadMax del perfil
-        return sentido * velocidad, -sentido * velocidad
+        # Siempre a la izquierda y sin moverMotores(): no depende de la velocidadMax del perfil
+        return -velocidad, velocidad
 
-    def terminarCalibracion(self, exito):
+    def terminarCalibracion(self, exito, motivo=None, transcurrido=None):
+        """exito None = decidir por el contraste (la vuelta se completó). exito False = fallo con motivo."""
         self.calibrando = False
         contrastes = [self.calibMax[i] - self.calibMin[i] for i in range(2)]
-        self.detalleCalibracion = (f"{self.ciclosCalibracion} ciclos, tramo final {round(self.calibTramoActual * 1000)} ms, "
-                                   f"contraste izq {contrastes[0]} / der {contrastes[1]}")
+        duracion = f"vuelta en {transcurrido:.1f} s, " if transcurrido is not None else ""
+        self.detalleCalibracion = f"{duracion}contraste izq {contrastes[0]} / der {contrastes[1]}"
+        if exito is None:
+            exito = min(contrastes) >= CALIB_CONTRASTE_MIN
+            if not exito:
+                motivo = (f"FALLÓ: poco contraste (izq {contrastes[0]}, "
+                          f"der {contrastes[1]}; mínimo {CALIB_CONTRASTE_MIN})")
         if exito:
             self.umbralIzq = (self.calibMin[0] + self.calibMax[0]) // 2
             self.umbralDer = (self.calibMin[1] + self.calibMax[1]) // 2
@@ -860,9 +872,8 @@ class Cerebro:
             print(f"-> Calibración correcta: umbral izq {self.umbralIzq}, der {self.umbralDer}")
         else:
             # Se conservan los umbrales anteriores, pero no habilita INICIAR
-            self.resultadoCalibracion = (f"FALLÓ: poco contraste (izq {contrastes[0]}, "
-                                         f"der {contrastes[1]}; mínimo {CALIB_CONTRASTE_MIN})")
-            print(f"! Calibración fallida: contraste izq {contrastes[0]}, der {contrastes[1]}")
+            self.resultadoCalibracion = motivo
+            print(f"! Calibración fallida: {motivo}")
         self.actualizarLEDEstado()
 
     def cancelarCalibracion(self):
@@ -1058,8 +1069,9 @@ class Cerebro:
                 "frenoCurva": self.frenoCurva,
                 "perdidaLinea": self.tiempoPerdidaLinea,
                 "calibVelocidad": self.calibVelocidad,
-                "calibTramo": self.calibTramoMs,
                 "calibKick": self.calibKickMs,
+                "calibGiroMax": self.calibGiroMaxMs,
+                "calibPasadas": self.calibPasadas,
                 "calibDetalle": self.detalleCalibracion,
                 "motivoParada": self.motivoParada,
                 "enlaceStats": self.estadisticasEnlace(),
@@ -1210,11 +1222,14 @@ class Cerebro:
             if "calibVelocidad" in args:
                 self.calibVelocidad = constrain(aEntero(args["calibVelocidad"]), 100, 255)
                 huboCambioParametros = True
-            if "calibTramo" in args:
-                self.calibTramoMs = constrain(aEntero(args["calibTramo"]), 100, 1500)
-                huboCambioParametros = True
             if "calibKick" in args:
                 self.calibKickMs = constrain(aEntero(args["calibKick"]), 0, 300)
+                huboCambioParametros = True
+            if "calibGiroMax" in args:
+                self.calibGiroMaxMs = constrain(aEntero(args["calibGiroMax"]), 2000, 15000)
+                huboCambioParametros = True
+            if "calibPasadas" in args:
+                self.calibPasadas = constrain(aEntero(args["calibPasadas"]), 1, 2)
                 huboCambioParametros = True
 
             # Referencias de color: solo con el robot detenido
