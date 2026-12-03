@@ -479,7 +479,7 @@ Comportamientos de seguridad que conviene conocer:
 - Si se reinicia el ESP32 o se corta el enlace, el carrito **se detiene solo** (también si estaba calibrando o en una acción de color) y hay que repetir CALIBRAR → INICIAR → acciones → ARRANCAR. Si el ESP32 se reinició, el dashboard muestra un banner rojo con la causa.
 - Si la Pi deja de mandar órdenes, el ESP32 para los motores en 200 ms y pone el NeoPixel en **naranja**.
 - Con el enlace caído, **INICIAR no hace nada**.
-- Si el carrito pierde la línea, sigue corrigiendo hacia el último lado donde la vio. Si pasan más de `perdidaLinea` ms (1000 por defecto) sin que ningún sensor digital la vea, **se detiene solo** y el dashboard dice *Motivo de la última parada: PÉRDIDA DE LÍNEA*; hay que repetir CALIBRAR → INICIAR → ARRANCAR. No cuenta durante giros, pausas ni reversas.
+- Si pierde la línea de golpe **yendo centrado** (por ejemplo al cruzar una marca de color), sigue **recto sin corregir** durante `rectoPerdida` ms (300 por defecto). Si ya iba torcido, o pasado ese tiempo, sigue corrigiendo hacia el último lado donde la vio. Si pasan más de `perdidaLinea` ms (1000 por defecto) sin que ningún sensor digital la vea, **se detiene solo** y el dashboard dice *Motivo de la última parada: PÉRDIDA DE LÍNEA*; hay que repetir CALIBRAR → INICIAR → ARRANCAR. No cuenta durante giros, pausas ni reversas.
 
 ### Parte 11. Apagar
 
@@ -592,6 +592,7 @@ arduino-cli upload  --fqbn esp32:esp32:esp32s3 -p <COMx> ESP32_S3_Esclavo
 | `confirmColor` | 1–5 | 2 | Lecturas seguidas del mismo color para disparar su acción |
 | `intervaloColor` | 20–500 ms | 100 | Tiempo entre lecturas del sensor de color (menos = detecta antes). Se envía al ESP32 con `I,<ms>` |
 | `frenoCurva` | 0–100 | 0 | Perfil rápido: PWM que se resta a la base por cada unidad de \|error\| (0 = desactivado). No baja de la base del perfil normal |
+| `rectoPerdida` | 0–2000 ms | 300 | Ms que sigue **recto sin corregir** al perder la línea de golpe yendo centrado (p. ej. en una marca de color), a ver si la recupera. 0 = desactivado |
 | `perdidaLinea` | 0–5000 ms | 1000 | Ms sin que ningún IR digital vea la línea tras los que el carrito se detiene (0 = desactivado). No cuenta en giros, pausa por color ni reversa |
 | `calibKick` | 0–300 ms | 0 | Golpe de arranque a PWM 255 al empezar a girar (0 = desactivado) |
 | `calibGiroMax` | 2000–30000 ms | 12000 | Tiempo máximo para completar todas las vueltas; si se pasa, la calibración falla |

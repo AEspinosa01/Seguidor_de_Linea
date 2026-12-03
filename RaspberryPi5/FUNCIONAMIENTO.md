@@ -214,6 +214,17 @@ Si ninguno de los 5 IR digitales ve la línea durante `perdidaLinea` ms (1000 po
 
 `motivoParada` también anota las otras paradas: `PARAR MANUAL`, `ENLACE CON EL ESP32 PERDIDO`, `REINICIO DEL ESP32` y `ERROR DEL PUERTO SERIE`. Se pone a `NINGUNO` en cada ARRANCAR.
 
+### 5.0b Seguir recto un momento al perder la línea
+
+Si de pronto ningún IR digital ve la línea (típico al cruzar una marca de color) y el carrito **iba casi centrado** (|último error| ≤ `RECTO_ERROR_MAX` = 2), `rectoSinLinea()` hace que siga **recto, sin corrección del PID**, durante `rectoPerdida` ms (300 por defecto; `0` lo desactiva). Solo lleva la velocidad base del perfil activo y la compensación de motores (`balance`). Antes, el último error se mantenía y el PID (con su integral acumulada) viraba de golpe hacia ese lado, y el carrito se salía de la línea.
+
+- Si recupera la línea durante ese tiempo, todo sigue normal y la próxima pérdida vuelve a contar.
+- Si ya iba **torcido** al perderla (|error| > 2, p. ej. la línea salió por un lado), no va recto: corrige de inmediato hacia el último lado donde la vio, como siempre.
+- Pasado `rectoPerdida` ms sin línea, vuelve el comportamiento de siempre (PID hacia el último lado) y, si sigue sin verla, la parada de la sección 5.0 a los `perdidaLinea` ms. Conviene que `rectoPerdida` sea menor que `perdidaLinea`.
+- No cuenta durante un giro ni una acción por color.
+- El dashboard muestra cuántas veces siguió recto en la carrera (*Veces que siguió recto al perder la línea*; se pone a cero al ARRANCAR).
+- **Ajuste en pista:** si aun así se sale en la marca, sube `rectoPerdida` (la marca es más larga que 300 ms a esa velocidad; ej. 500–800). Si sigue recto demasiado y se pasa de una curva, bájalo. No lo subas por encima de `perdidaLinea`.
+
 ### 5.1 Cálculo del error
 
 Promedio ponderado de los 5 IR digitales con pesos `-4, -2, 0, +2, +4`. Da un valor entre **-4** y **+4**: negativo = línea a la izquierda.
@@ -522,6 +533,7 @@ Parámetros de `/actualizar` (los mismos que antes):
 | `intervaloColor` | Milisegundos entre lecturas del sensor de color (20–500); se envía al ESP32 con `I,<ms>` | Sí |
 | `frenoCurva` | Perfil rápido: PWM que se resta a la base por cada unidad de \|error\| (0–100; 0 = desactivado). No baja de la base del perfil normal | Sí |
 | `perdidaLinea` | Milisegundos sin ver la línea tras los que el carrito se detiene (0–5000; 0 = desactivado, sección 5.0) | Sí |
+| `rectoPerdida` | Milisegundos que sigue recto sin corregir al perder la línea yendo centrado (0–2000; 0 = desactivado, sección 5.0b) | Sí |
 | `calibKick`, `calibGiroMax`, `calibPasadas`, `calibVueltas` | Giro de calibración (la velocidad es la base del perfil rápido): ms de golpe de arranque a PWM 255 (0–300; 0 = off), tiempo máximo (2000–30000 ms), pasadas por la línea por vuelta (1–2) y número de vueltas (1–5). Sección 5.5 | Sí |
 | `guardarColor` | Guarda la lectura actual (promedio de 0,5 s) como referencia: `FONDO`, `LINEA`, `ROJO`, `VERDE` o `AZUL`. Solo con el robot detenido | Sí |
 | `borrarColores` (1) | Borra las referencias de color. Solo con el robot detenido | Sí |
@@ -574,6 +586,7 @@ Valores por defecto (primer arranque o archivo borrado), los mismos que tenía l
 | `intervaloColor` | 100 (ms) |
 | `frenoCurva` | 0 (desactivado) |
 | `perdidaLinea` | 1000 (ms; 0 = desactivado) |
+| `rectoPerdida` | 300 (ms; 0 = desactivado) |
 | `calibKick` | 0 (ms; desactivado) |
 | `calibGiroMax` | 12000 (ms) |
 | `calibPasadas` | 2 |

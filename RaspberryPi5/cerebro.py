@@ -52,6 +52,11 @@ BIF_TRONCO_VENTANA = 0.5    # s: el hueco solo vale si se vio el tronco en este 
 BIF_CONFIRMACION   = 0.030  # s que el hueco debe durar seguido (filtra el parpadeo de un sensor)
 BIF_REARME         = 0.5    # s sin hueco para poder contar otra bifurcación (cuenta cada Y una vez)
 
+# Si de pronto ningún sensor digital ve la línea (p. ej. al cruzar una marca de color) y el carrito
+# venía casi centrado (|error| <= RECTO_ERROR_MAX), sigue RECTO sin corregir durante rectoPerdida ms
+# a ver si la recupera. Sin esto, el último error se mantiene y el carrito vira de golpe.
+RECTO_ERROR_MAX    = 2
+
 # --- CALIBRACIÓN DE LOS SENSORES EXTERIORES ---
 # El carrito gira UNA VUELTA COMPLETA (360°) sobre sí mismo hacia la izquierda, así los dos sensores
 # exteriores cruzan la línea sí o sí. Sin giroscopio, la vuelta se detecta con el sensor central:
@@ -124,6 +129,7 @@ PARAMETROS_POR_DEFECTO = {
     "intervaloColor": 100,  # ms entre lecturas del sensor de color (menos = detecta antes)
     "frenoCurva": 0,        # Perfil rápido: PWM que se resta a la base por cada unidad de |error|
     "perdidaLinea": 1000,   # ms sin ver la línea (ningún sensor digital) tras los que el carrito se detiene; 0 = off
+    "rectoPerdida": 300,    # ms que sigue recto sin corregir al perder la línea yendo centrado; 0 = off
     "calibKick": 0,                          # ms de golpe de arranque (PWM 255) al empezar a girar; 0 = off
     "calibGiroMax": CALIB_GIRO_MAX,          # ms máximos para completar todas las vueltas (2000-30000)
     "calibPasadas": CALIB_PASADAS,           # pasadas por la línea por vuelta: 2 (delante y detrás) o 1 (solo delante)
@@ -140,7 +146,7 @@ PARAMETROS_POR_DEFECTO = {
 # Parámetros de /actualizar que deben traer un número: un valor vacío o con letras se rechaza
 # entero en lugar de guardarse como 0 (un campo vacío del dashboard dejaría kp = 0 o vBase = 0)
 CLAVES_ENTERAS = ("umbral", "vBase", "vMax", "vBaseRapida", "vMaxRapida", "balance", "fPwm", "bNeo", "bTCS",
-                  "margenColor", "confirmColor", "intervaloColor", "frenoCurva", "perdidaLinea",
+                  "margenColor", "confirmColor", "intervaloColor", "frenoCurva", "perdidaLinea", "rectoPerdida",
                   "calibKick", "calibGiroMax", "calibPasadas", "calibVueltas",
                   "activo", "calibrar", "giros", "rapido", "colores", "borrarColores", "borrarBifurcaciones")
 CLAVES_REALES = ("kp", "ki", "kd")
@@ -296,6 +302,10 @@ class Cerebro:
         self.frenoCurva = 0
         self.tiempoPerdidaLinea = 1000  # ms sin línea para detenerse (0 = desactivado)
         self.inicioPerdidaLinea = None  # Instante desde el que ningún sensor digital ve la línea
+        self.tiempoRectoPerdida = 300   # ms siguiendo recto sin corregir tras perder la línea yendo centrado (0 = off)
+        self.inicioRecto = None         # Instante en que se perdió la línea y empezó a ir recto
+        self.rectoPermitido = False     # Venía centrado cuando se perdió: puede ir recto
+        self.rectosSinLinea = 0         # Veces que siguió recto al perder la línea (se pone a cero al ARRANCAR)
         self.motivoParada = "NINGUNO"   # Por qué se detuvo el carrito la última vez (se limpia al ARRANCAR)
         self.coloresHabilitados = True  # Desactivada: el sensor se sigue leyendo pero no dispara acciones
         self.colorMasParecido = None  # Diagnóstico: color de acción más cercano a la última lectura
@@ -372,6 +382,7 @@ class Cerebro:
         self.intervaloColor = constrain(leer("intervaloColor", int), 20, 500)
         self.frenoCurva = constrain(leer("frenoCurva", int), 0, 100)
         self.tiempoPerdidaLinea = constrain(leer("perdidaLinea", int), 0, 5000)
+        self.tiempoRectoPerdida = constrain(leer("rectoPerdida", int), 0, 2000)
         self.calibKickMs = constrain(leer("calibKick", int), 0, 300)
         self.calibGiroMaxMs = constrain(leer("calibGiroMax", int), 2000, 30000)
         self.calibPasadas = constrain(leer("calibPasadas", int), 1, 2)
@@ -432,6 +443,7 @@ class Cerebro:
             "intervaloColor": self.intervaloColor,
             "frenoCurva": self.frenoCurva,
             "perdidaLinea": self.tiempoPerdidaLinea,
+            "rectoPerdida": self.tiempoRectoPerdida,
             "calibKick": self.calibKickMs,
             "calibGiroMax": self.calibGiroMaxMs,
             "calibPasadas": self.calibPasadas,
@@ -687,15 +699,18 @@ class Cerebro:
 
         if not self.robotActivo:
             self.faseGiro = None
+            self.inicioRecto = None
             return self.moverMotores(0, 0)
 
         # El tiempo sin línea solo cuenta siguiendo la línea: ni en giros ni en acciones por color
         if self.faseGiro is not None:
             self.inicioPerdidaLinea = None
+            self.inicioRecto = None
             return self.avanzarGiro(irCentro, ahora)
 
         if self.accionColor is not None:
             self.inicioPerdidaLinea = None
+            self.inicioRecto = None
             motores = self.avanzarAccionColor(ahora)
             if motores is not None:
                 return motores
@@ -717,7 +732,12 @@ class Cerebro:
             self.direccionProximoGiro = -1
             return self.avanzarGiro(irCentro, ahora)
 
-        self.calcularCorreccionPID(irLatIzq, irCentIzq, irCentro, irCentDer, irLatDer)
+        if self.rectoSinLinea(irLatIzq + irCentIzq + irCentro + irCentDer + irLatDer, ahora):
+            # Línea perdida de golpe yendo centrado: sin corrección, solo la compensación de los motores
+            self.correccionPID = 0
+            self.error = 0
+        else:
+            self.calcularCorreccionPID(irLatIzq, irCentIzq, irCentro, irCentDer, irLatDer)
 
         velocidadBase, _ = self.velocidadesPerfil()
         if self.perfilActivoRapido() and self.frenoCurva > 0:
@@ -771,6 +791,20 @@ class Cerebro:
         self.bifHuecoDesde = None
         self.bifContada = False
         self.bifSinHuecoDesde = None
+
+    def rectoSinLinea(self, activos, ahora):
+        """True mientras debe seguir recto sin corregir: ningún sensor digital ve la línea desde hace
+        menos de rectoPerdida ms y el carrito iba casi centrado cuando la perdió. Después (o si ya iba
+        torcido) devuelve False y el PID sigue como siempre, hacia el último lado donde vio la línea."""
+        if activos > 0 or self.tiempoRectoPerdida <= 0:
+            self.inicioRecto = None
+            return False
+        if self.inicioRecto is None:
+            self.inicioRecto = ahora
+            self.rectoPermitido = abs(self.ultimoError) <= RECTO_ERROR_MAX
+            if self.rectoPermitido:
+                self.rectosSinLinea += 1
+        return self.rectoPermitido and (ahora - self.inicioRecto) * 1000 < self.tiempoRectoPerdida
 
     def vigilarPerdidaLinea(self, activos, ahora):
         """Detiene el carrito si lleva tiempoPerdidaLinea ms sin que ningún sensor digital vea la
@@ -1136,6 +1170,8 @@ class Cerebro:
                 "intervaloColor": self.intervaloColor,
                 "frenoCurva": self.frenoCurva,
                 "perdidaLinea": self.tiempoPerdidaLinea,
+                "rectoPerdida": self.tiempoRectoPerdida,
+                "rectosSinLinea": self.rectosSinLinea,
                 "calibKick": self.calibKickMs,
                 "calibGiroMax": self.calibGiroMaxMs,
                 "calibPasadas": self.calibPasadas,
@@ -1201,6 +1237,8 @@ class Cerebro:
                         self.ultimaAccion = "NINGUNA"
                         self.motivoParada = "NINGUNO"
                         self.inicioPerdidaLinea = None
+                        self.inicioRecto = None
+                        self.rectosSinLinea = 0
                         self.reiniciarEstadisticasEnlace()
                         self.robotActivo = True
                         self.calibracionValida = False
@@ -1287,6 +1325,9 @@ class Cerebro:
                 huboCambioParametros = True
             if "perdidaLinea" in args:
                 self.tiempoPerdidaLinea = constrain(aEntero(args["perdidaLinea"]), 0, 5000)
+                huboCambioParametros = True
+            if "rectoPerdida" in args:
+                self.tiempoRectoPerdida = constrain(aEntero(args["rectoPerdida"]), 0, 2000)
                 huboCambioParametros = True
             if "calibKick" in args:
                 self.calibKickMs = constrain(aEntero(args["calibKick"]), 0, 300)

@@ -112,7 +112,8 @@
     <div class="calib-info">
       Acciones: <strong id="infoAcciones">sin asignar</strong><br>
       Última acción por color: <strong id="infoUltimaAccion">NINGUNA</strong><br>
-      Motivo de la última parada: <strong id="infoMotivoParada">NINGUNO</strong>
+      Motivo de la última parada: <strong id="infoMotivoParada">NINGUNO</strong><br>
+      Veces que siguió recto al perder la línea: <strong id="infoRectos">0</strong>
     </div>
   </div>
 
@@ -210,6 +211,7 @@
     <div class="input-group"><label>Intervalo de lectura de color (ms, 20-500):</label><input type="number" id="intervaloColor" min="20" max="500"></div>
     <div class="input-group"><label>Freno en curvas, perfil rápido (PWM por unidad de error, 0 = off):</label><input type="number" id="frenoCurva" min="0" max="100"></div>
     <div class="input-group"><label>Detener tras estos ms sin ver la línea (0 = off):</label><input type="number" id="perdidaLinea" min="0" max="5000"></div>
+    <div class="input-group"><label>Seguir recto sin corregir al perder la línea yendo centrado (ms, 0 = off):</label><input type="number" id="rectoPerdida" min="0" max="2000"></div>
     <hr>
     <p class="perfil-titulo" style="color:#82b1ff;">Giro de calibración (360° en el sitio)</p>
     <p style="color:#aaa;font-size:12px;margin:4px 0;">Gira a la <strong>velocidad base del perfil rápido</strong> (se cambia arriba, en Perfil rápido).</p>
@@ -283,6 +285,7 @@
           document.getElementById('infoLatenciaMax').innerText = ee.latenciaMaxMs;
           document.getElementById('infoLatenciaMedia').innerText = ee.latenciaMediaMs;
           document.getElementById('infoMotivoParada').innerText = data.motivoParada;
+          document.getElementById('infoRectos').innerText = data.rectosSinLinea;
 
           let infoEnlace = document.getElementById('infoEnlace');
           infoEnlace.innerText = data.enlace ? "CONECTADO" : "SIN CONEXIÓN";
@@ -460,6 +463,7 @@
             document.getElementById('intervaloColor').value = data.intervaloColor;
             document.getElementById('frenoCurva').value = data.frenoCurva;
             document.getElementById('perdidaLinea').value = data.perdidaLinea;
+            document.getElementById('rectoPerdida').value = data.rectoPerdida;
             document.getElementById('calibKick').value = data.calibKick;
             document.getElementById('calibGiroMax').value = data.calibGiroMax;
             document.getElementById('calibPasadas').value = data.calibPasadas;
@@ -628,12 +632,13 @@
       let intervaloColor = document.getElementById('intervaloColor').value;
       let frenoCurva = document.getElementById('frenoCurva').value;
       let perdidaLinea = document.getElementById('perdidaLinea').value;
+      let rectoPerdida = document.getElementById('rectoPerdida').value;
       let calibKick = document.getElementById('calibKick').value;
       let calibGiroMax = document.getElementById('calibGiroMax').value;
       let calibPasadas = document.getElementById('calibPasadas').value;
       let calibVueltas = document.getElementById('calibVueltas').value;
 
-      fetch(`/actualizar?kp=${kp}&ki=${ki}&kd=${kd}&vBase=${vBase}&vMax=${vMax}&vBaseRapida=${vBaseRapida}&vMaxRapida=${vMaxRapida}&balance=${balance}&fPwm=${fPwm}&umbral=${umbral}&bNeo=${bNeo}&bTCS=${bTCS}&margenColor=${margenColor}&confirmColor=${confirmColor}&intervaloColor=${intervaloColor}&frenoCurva=${frenoCurva}&perdidaLinea=${perdidaLinea}&calibKick=${calibKick}&calibGiroMax=${calibGiroMax}&calibPasadas=${calibPasadas}&calibVueltas=${calibVueltas}`, { method: 'POST' })
+      fetch(`/actualizar?kp=${kp}&ki=${ki}&kd=${kd}&vBase=${vBase}&vMax=${vMax}&vBaseRapida=${vBaseRapida}&vMaxRapida=${vMaxRapida}&balance=${balance}&fPwm=${fPwm}&umbral=${umbral}&bNeo=${bNeo}&bTCS=${bTCS}&margenColor=${margenColor}&confirmColor=${confirmColor}&intervaloColor=${intervaloColor}&frenoCurva=${frenoCurva}&perdidaLinea=${perdidaLinea}&rectoPerdida=${rectoPerdida}&calibKick=${calibKick}&calibGiroMax=${calibGiroMax}&calibPasadas=${calibPasadas}&calibVueltas=${calibVueltas}`, { method: 'POST' })
         .then(res => res.text().then(texto => alert(res.ok
           ? 'Parámetros guardados permanentemente en la Raspberry Pi (config.json)'
           : 'Rechazado: ' + texto)));
