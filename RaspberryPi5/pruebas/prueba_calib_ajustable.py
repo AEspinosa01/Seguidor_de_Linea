@@ -1,13 +1,14 @@
-# Giro de calibración de 360°: parámetros del dashboard, independencia del patinaje, tiempo máximo,
+# Giro de calibración de 3 vueltas de 360°: parámetros del dashboard, independencia del patinaje, tiempo máximo,
 # pasadas por la línea y filtro de parpadeo del sensor. Simulación sin hardware (sin ESP32 ni pyserial).
 import sys, types, os, tempfile, json
 sys.modules.setdefault("serial", types.ModuleType("serial"))
 sys.path.insert(0, sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import cerebro as cb
 
-def nuevo():
+def nuevo(vueltas=None):
     c = cb.Cerebro(os.path.join(tempfile.mkdtemp(), "config.json"))
     c.esp32Detectado = True; c.ultimaTramaSensores = 0.0
+    if vueltas is not None: c.actualizar({"calibVueltas": str(vueltas)})
     return c
 
 def iniciar(c):
@@ -37,9 +38,9 @@ def simular(c, ganancia=1.0, solo_delante=False, dur=40.0):
 
 # --- Valores por defecto ---
 c = nuevo()
-assert (c.calibVelocidad, c.calibKickMs, c.calibGiroMaxMs, c.calibPasadas) == (180, 0, 6000, 2)
+assert (c.calibVelocidad, c.calibKickMs, c.calibGiroMaxMs, c.calibPasadas, c.calibVueltas) == (180, 0, 12000, 2, 3)
 e = c.estado()
-assert (e["calibVelocidad"], e["calibKick"], e["calibGiroMax"], e["calibPasadas"]) == (180, 0, 6000, 2)
+assert (e["calibVelocidad"], e["calibKick"], e["calibGiroMax"], e["calibPasadas"], e["calibVueltas"]) == (180, 0, 12000, 2, 3)
 assert e["calibDetalle"] == "" and "calibTramo" not in e
 iniciar(c)
 assert trama(c, 0.0) == (-180, 180)      # siempre a la izquierda
@@ -61,54 +62,60 @@ print("GOLPE DE ARRANQUE OK")
 
 # --- Límites y persistencia ---
 c = nuevo()
-c.actualizar({"calibVelocidad": "10", "calibKick": "999", "calibGiroMax": "100", "calibPasadas": "0"})
-assert (c.calibVelocidad, c.calibKickMs, c.calibGiroMaxMs, c.calibPasadas) == (100, 300, 2000, 1)
-c.actualizar({"calibVelocidad": "900", "calibKick": "-4", "calibGiroMax": "99999", "calibPasadas": "9"})
-assert (c.calibVelocidad, c.calibKickMs, c.calibGiroMaxMs, c.calibPasadas) == (255, 0, 15000, 2)
-c.actualizar({"calibVelocidad": "200", "calibKick": "60", "calibGiroMax": "4000", "calibPasadas": "1"})
+c.actualizar({"calibVelocidad": "10", "calibKick": "999", "calibGiroMax": "100", "calibPasadas": "0", "calibVueltas": "0"})
+assert (c.calibVelocidad, c.calibKickMs, c.calibGiroMaxMs, c.calibPasadas, c.calibVueltas) == (100, 300, 2000, 1, 1)
+c.actualizar({"calibVelocidad": "900", "calibKick": "-4", "calibGiroMax": "99999", "calibPasadas": "9", "calibVueltas": "9"})
+assert (c.calibVelocidad, c.calibKickMs, c.calibGiroMaxMs, c.calibPasadas, c.calibVueltas) == (255, 0, 30000, 2, 5)
+c.actualizar({"calibVelocidad": "200", "calibKick": "60", "calibGiroMax": "4000", "calibPasadas": "1", "calibVueltas": "2"})
 d = cb.Cerebro(c.archivoConfig)
-assert (d.calibVelocidad, d.calibKickMs, d.calibGiroMaxMs, d.calibPasadas) == (200, 60, 4000, 1)
+assert (d.calibVelocidad, d.calibKickMs, d.calibGiroMaxMs, d.calibPasadas, d.calibVueltas) == (200, 60, 4000, 1, 2)
 error = c.actualizar({"calibGiroMax": "", "calibVelocidad": "150"})
 assert error and "calibGiroMax" in error and c.calibVelocidad == 200   # vacío: se rechaza entero
 print("PARÁMETROS OK")
 
-# --- Da la vuelta completa aunque patine: la vuelta se cuenta con el sensor, no con el reloj ---
+# --- Da las 3 vueltas aunque patine: las vueltas se cuentan con el sensor, no con el reloj ---
 tiempos = {}
 for ganancia in (1.0, 0.5, 0.3):
-    c = nuevo(); iniciar(c)
+    c = nuevo(); c.actualizar({"calibGiroMax": "30000"}); iniciar(c)
     t, fi = simular(c, ganancia=ganancia)
     assert c.calibracionValida, (ganancia, c.resultadoCalibracion)
-    assert 340 < fi < 366, (ganancia, fi)
+    assert 1060 < fi < 1086, (ganancia, fi)
     tiempos[ganancia] = t
 assert tiempos[0.5] > tiempos[1.0] * 1.8 and tiempos[0.3] > tiempos[1.0] * 3     # patinando tarda más, pero llega
 detalle = c.estado()["calibDetalle"]
-assert detalle.startswith("vuelta en ") and "contraste izq 2500 / der 2500" in detalle, detalle
+assert detalle.startswith("3 vueltas en ") and "contraste izq 2500 / der 2500" in detalle, detalle
 print("SIN DEPENDER DEL PATINAJE OK (" + ", ".join(f"{g}: {t:.1f} s" for g, t in tiempos.items()) + ")")
 
 # --- Tiempo máximo: si no completa la vuelta, falla y se detiene ---
 c = nuevo(); iniciar(c)
-t, fi = simular(c, ganancia=0.01)                    # casi no gira
-assert not c.calibracionValida and abs(t - 6.0) < 0.05 and "no completó la vuelta" in c.resultadoCalibracion
-assert "0 de 2 pasadas" in c.resultadoCalibracion
-c = nuevo(); c.actualizar({"calibGiroMax": "2000"}); iniciar(c)
-t, fi = simular(c, ganancia=0.2)                     # la vuelta necesita ~4,9 s
+t, fi = simular(c, ganancia=0.01, dur=60)            # casi no gira
+assert not c.calibracionValida and abs(t - 12.0) < 0.05 and "no completó las 3 vueltas" in c.resultadoCalibracion
+assert "0 de 6 pasadas" in c.resultadoCalibracion
+c = nuevo(1); c.actualizar({"calibGiroMax": "2000"}); iniciar(c)
+t, fi = simular(c, ganancia=0.2)                     # una vuelta necesita ~9 s
 assert not c.calibracionValida and abs(t - 2.0) < 0.05
 print("TIEMPO MÁXIMO OK")
 
 # --- Pasadas por la línea: 2 con línea delante y detrás, 1 si solo hay delante (inicio de pista) ---
-c = nuevo(); c.actualizar({"calibPasadas": "1"}); iniciar(c)
+c = nuevo(1); c.actualizar({"calibPasadas": "1"}); iniciar(c)
 t, fi = simular(c, solo_delante=True)
 assert c.calibracionValida and 340 < fi < 366, (c.resultadoCalibracion, fi)
-c = nuevo(); iniciar(c)                              # 2 pasadas pero solo hay línea delante: da DOS vueltas (sigue midiendo bien)
+c = nuevo(1); iniciar(c)                             # 2 pasadas pero solo hay línea delante: da DOS vueltas (sigue midiendo bien)
 t, fi = simular(c, solo_delante=True)
 assert c.calibracionValida and 700 < fi < 730, fi
-c = nuevo(); c.actualizar({"calibPasadas": "1"}); iniciar(c)   # 1 pasada con línea detrás: se detiene a media vuelta
+c = nuevo(1); c.actualizar({"calibPasadas": "1"}); iniciar(c)  # 1 pasada con línea detrás: se detiene a media vuelta
 t, fi = simular(c)
 assert 160 < fi < 185, fi
-print("PASADAS OK")
+c = nuevo(2); iniciar(c)                             # número de vueltas ajustable: 2 vueltas = 720°
+t, fi = simular(c)
+assert c.calibracionValida and 700 < fi < 730 and c.calibContadas == 4, (fi, c.calibContadas)
+c = nuevo(5); c.actualizar({"calibGiroMax": "30000"}); iniciar(c)
+t, fi = simular(c)
+assert c.calibracionValida and 1780 < fi < 1810, fi
+print("PASADAS Y VUELTAS OK")
 
 # --- Parpadeo del sensor central: una pérdida muy corta no cuenta como pasada ---
-c = nuevo(); iniciar(c)
+c = nuevo(1); iniciar(c)
 trama(c, 0.00, centro=1)
 trama(c, 0.05, centro=0)
 trama(c, 0.06, centro=1)                             # 10 ms sin línea: parpadeo
@@ -127,7 +134,7 @@ print("PARPADEO Y SENSORES CENTRALES OK")
 
 # --- Cada calibración empieza de cero ---
 c = nuevo(); iniciar(c); simular(c)
-assert c.calibContadas == 2 and c.estado()["calibDetalle"] != ""
+assert c.calibContadas == 6 and c.estado()["calibDetalle"] != ""
 c.actualizar({"calibrar": "1"})
 assert c.calibContadas == 0 and c.calibViendo is None and c.estado()["calibDetalle"] == ""
 print("REINICIO OK")

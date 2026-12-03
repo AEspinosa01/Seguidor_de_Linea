@@ -110,7 +110,7 @@ velDer = (velocidadBase - balance) - correccion      → limitadas a ±velocidad
 
 La maniobra de giro pasa por `PARADA` (100 ms) → `AVANCE` (150 ms) → `CIEGO` (250 ms) → `BUSQUEDA` (hasta que el sensor central ve línea, máx. 2 s).
 
-La calibración gira el carrito **360° sobre sí mismo** hacia la izquierda a PWM 180 (el mínimo para vencer su inercia, sin importar el perfil), para que los dos sensores exteriores crucen la línea. La vuelta se detecta con el sensor central (cuenta las veces que vuelve a ver la línea), así que no depende de cuánto patinen las ruedas. Al terminar comprueba si los dos sensores tienen suficiente contraste: si es así, el umbral de cada uno pasa a ser el punto medio entre su mínimo y su máximo; si no, falla. Los detalles y los parámetros están en [`FUNCIONAMIENTO.md`, sección 5.5](RaspberryPi5/FUNCIONAMIENTO.md#55-calibración-de-los-sensores-exteriores).
+La calibración gira el carrito **3 vueltas de 360° sobre sí mismo** hacia la izquierda (motor derecho adelante, izquierdo atrás) a PWM 180 (el mínimo para vencer su inercia, sin importar el perfil), para que los dos sensores exteriores crucen la línea. Las vueltas se detectan con el sensor central (cuenta las veces que vuelve a ver la línea), así que no depende de cuánto patinen las ruedas. Al terminar comprueba si los dos sensores tienen suficiente contraste: si es así, el umbral de cada uno pasa a ser el punto medio entre su mínimo y su máximo; si no, falla. Los detalles y los parámetros están en [`FUNCIONAMIENTO.md`, sección 5.5](RaspberryPi5/FUNCIONAMIENTO.md#55-calibración-de-los-sensores-exteriores).
 
 ---
 
@@ -399,7 +399,7 @@ Haz todo con el carrito **DETENIDO** (NeoPixel rojo) salvo donde se indique.
 Los sensores exteriores se calibran solos, y hay que hacerlo **antes de cada intento**: INICIAR no funciona sin una calibración correcta y cada calibración sirve para un solo INICIAR.
 
 1. Coloca el carrito **sobre la línea, centrado**, con espacio libre para girar sobre sí mismo.
-2. Pulsa **CALIBRAR SENSORES EXTERIORES**. El NeoPixel se pone **azul** y el estado dice **CALIBRANDO SENSORES**: el carrito da una vuelta completa de 360° sobre sí mismo (unos 1–3 s) y queda casi donde empezó. Necesita la línea **bajo el sensor central al empezar**, en un tramo recto y con espacio libre alrededor.
+2. Pulsa **CALIBRAR SENSORES EXTERIORES**. El NeoPixel se pone **azul** y el estado dice **CALIBRANDO SENSORES**: el carrito da 3 vueltas completas sobre sí mismo (unos 3–9 s) y queda casi donde empezó. Necesita la línea **bajo el sensor central al empezar**, en un tramo recto y con espacio libre alrededor.
 3. Al terminar, el recuadro de calibración muestra el mínimo, el máximo y el umbral de cada sensor:
    - **OK (lista para INICIAR)**: correcto.
    - **FALLÓ: poco contraste (izq X, der Y…)**: la vuelta se completó pero algún sensor exterior no vio diferencia entre la línea y el fondo: revisa su altura y sensibilidad.
@@ -464,7 +464,7 @@ Los valores guardados quedan en `~/seguidor/config.json` y se conservan entre re
 3. **Abrir el dashboard** en `http://seguidor.local/` y comprobar **Enlace ESP32: CONECTADO**. Si la Pi no encontró ninguna red conocida, conéctate a su red **`Seguidor-Config`** y abre `http://10.42.0.1/` (Parte 8).
 4. **Colocar el carrito** sobre la línea, con el sensor central encima.
 5. **Revisar** que **BIFURCACIONES** y **LECTURA DE COLORES** están como quieres para esta pista (con la lectura de colores desactivada, los colores no hacen nada y no hay que asignar acciones) y elegir el perfil con el botón **PERFIL** (NORMAL o RÁPIDO; el botón muestra la base y la máxima del perfil activo).
-6. **CALIBRAR**: el NeoPixel se pone **azul**, el carrito da una vuelta de 360° sobre sí mismo. Espera a que la calibración diga **OK (lista para INICIAR)** (Parte 9.2).
+6. **CALIBRAR**: el NeoPixel se pone **azul**, el carrito da 3 vueltas sobre sí mismo. Espera a que la calibración diga **OK (lista para INICIAR)** (Parte 9.2).
 7. **INICIAR**: se abre el panel **Acción para cada color**, con un desplegable para ROJO, VERDE y AZUL. Elige en cada uno:
    - **Cambiar perfil normal/rápido**: alterna entre los dos perfiles de velocidad y sigue sin parar.
    - **Detenerse 10 s**: para 10 s y continúa. Aunque la lectura parpadee en el borde de la marca, no vuelve a frenar sobre la misma marca.
@@ -595,7 +595,8 @@ arduino-cli upload  --fqbn esp32:esp32:esp32s3 -p <COMx> ESP32_S3_Esclavo
 | `perdidaLinea` | 0–5000 ms | 1000 | Ms sin que ningún IR digital vea la línea tras los que el carrito se detiene (0 = desactivado). No cuenta en giros, pausa por color ni reversa |
 | `calibVelocidad` | 100–255 | 180 | PWM del giro de calibración |
 | `calibKick` | 0–300 ms | 0 | Golpe de arranque a PWM 255 al empezar a girar (0 = desactivado) |
-| `calibGiroMax` | 2000–15000 ms | 6000 | Tiempo máximo para completar la vuelta de 360°; si se pasa, la calibración falla |
+| `calibGiroMax` | 2000–30000 ms | 12000 | Tiempo máximo para completar todas las vueltas; si se pasa, la calibración falla |
+| `calibVueltas` | 1–5 | 3 | Vueltas completas de 360° que da el carrito al calibrar |
 | `calibPasadas` | 1–2 | 2 | Pasadas por la línea que dan una vuelta: 2 = línea delante y detrás del carrito, 1 = solo delante (inicio de pista) |
 | `guardarColor` | `FONDO`, `LINEA`, `ROJO`, `VERDE`, `AZUL` | — | Guarda la lectura actual como referencia de esa superficie (solo detenido) |
 | `borrarColores` | 1 | — | Borra las referencias de color (solo detenido) |

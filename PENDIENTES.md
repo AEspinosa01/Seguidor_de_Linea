@@ -9,7 +9,7 @@ Estado del proyecto al 02/12/2026 (versión Raspberry Pi 5 + ESP32-S3; el resto 
 | Reversa | 🔧 Recta, sin PID, siempre a la velocidad base del perfil normal; falta confirmar en pista que mantiene la línea |
 | Control en perfil rápido | 🔧 Se pierde algo de control; `frenoCurva` (0 = off) listo para ajustar en pista |
 | Pausa por color | ✅ Pasó de 5 s a 10 s, como pide el enunciado |
-| Giro de calibración | 🔧 Actualización 2: gira **360° en el sitio** (la vuelta se cuenta con el sensor central, sin depender del patinaje); velocidad, golpe de arranque, tiempo máximo y pasadas ajustables desde el dashboard; probada en simulación, falta probarla en pista (sección 0b) |
+| Giro de calibración | 🔧 Actualización 2: gira **3 vueltas de 360° en el sitio** (las vueltas se cuentan con el sensor central, sin depender del patinaje); velocidad, golpe de arranque, tiempo máximo, pasadas y número de vueltas (3 por defecto) ajustables desde el dashboard; probada en simulación, falta probarla en pista (sección 0b) |
 | Sensores exteriores (polaridad) | ✅ Correctos tal como están: marca = lectura por **encima** del umbral. No tocar |
 | Wi-Fi: redes conocidas + hotspot | 🔧 Implementado y probado en simulación (`prueba_wifi.py`); falta probarlo en la Pi (sección 5) |
 | Conteo de segmentos rojo/verde/azul | 🔧 Implementado y probado en simulación (`conteoColores`, tarjeta en el dashboard); falta confirmar en pista que cuenta cada marca una sola vez |
@@ -39,12 +39,12 @@ Comprobar, en este orden:
 
 Rama `actualizacion-2-calibracion` (incluye la actualización 1; **probar primero la sección 0**). Solo cambia la Pi, sin reprogramar el ESP32. En la Pi: `cd ~/Seguidor_de_Linea && git fetch origin && git checkout actualizacion-2-calibracion && git pull` y `sudo systemctl restart seguidor`. Para volver atrás: `git checkout actualizacion-1-seguridad` y reiniciar.
 
-Ahora la calibración **gira una vuelta completa (360°) a la izquierda sobre sí mismo**, no de lado a lado. Cuenta las veces que el sensor central vuelve a ver la línea: con línea delante y detrás son 2 pasadas (180° y 360°).
+Ahora la calibración **gira 3 vueltas completas (360° cada una) a la izquierda sobre sí mismo** (motor derecho adelante, izquierdo atrás), no de lado a lado. Cuenta las veces que el sensor central vuelve a ver la línea: con línea delante y detrás son 2 pasadas por vuelta, 6 en total.
 
 1. **Colocar el carrito**: sobre un tramo recto, con la línea bajo el sensor central y **línea también detrás** (pasadas = 2), con ~20 cm libres alrededor. Si el carrito está en el inicio de pista y solo hay línea delante, pon `calibPasadas` = 1 y guarda ajustes.
-2. **Calibrar** y observar: debe dar una vuelta y quedar casi donde empezó. Mirar *Último giro de calibración*: tiempo de la vuelta y contraste izq/der. Anótalos.
+2. **Calibrar** y observar: debe dar 3 vueltas y quedar casi donde empezó. Mirar *Último giro de calibración*: tiempo de las vueltas y contraste izq/der. Anótalos.
 3. **Si no termina** (`FALLÓ: no completó la vuelta ... X de Y pasadas`): sube `calibVelocidad` (190–220) o prueba `calibKick` 80–100. Si el carrito no estaba sobre la línea, lo dice y no gira.
-4. **Si termina antes de tiempo** (media vuelta): hay línea detrás pero `calibPasadas` = 1. **Si da dos vueltas**: `calibPasadas` = 2 con línea solo delante.
+4. **Si termina antes de tiempo** (media vuelta): hay línea detrás pero `calibPasadas` = 1. **Si da seis vueltas**: `calibPasadas` = 2 con línea solo delante. Para menos vueltas, baja `calibVueltas`.
 5. **Si falla por poco contraste**: la vuelta fue completa pero un sensor exterior no distingue línea y fondo; revisar altura/sensibilidad de ese sensor.
 6. **Repite 5 calibraciones seguidas** con tus mejores valores: todas deben salir OK. Anota los valores finales para el informe.
 
@@ -93,9 +93,9 @@ Con esos números se puede repetir el análisis de `RaspberryPi5/pruebas/analisi
 **Síntoma original.** El giro de lado a lado de la calibración (sección 5.5 de `FUNCIONAMIENTO.md`) no llegaba a la amplitud prevista: a PWM 180 las ruedas patinan y el sensor exterior no siempre cruzaba la línea.
 
 **Hecho en la actualización 2 (02/12/2026), falta probarlo en pista (sección 0b):**
-- El giro es ahora de **360° en el sitio**, siempre a la izquierda. Los sensores exteriores barren toda la circunferencia y cruzan la línea sí o sí.
+- El giro es ahora de **3 vueltas de 360° en el sitio** (`calibVueltas`), siempre a la izquierda. Los sensores exteriores barren toda la circunferencia y cruzan la línea sí o sí.
 - La vuelta se cuenta con el sensor central (pasadas por la línea), así que no depende del patinaje; falla con mensaje si no empieza sobre la línea o si pasa `calibGiroMax`.
-- `calibVelocidad`, `calibKick`, `calibGiroMax` y `calibPasadas` se ajustan desde el dashboard, sin reiniciar. *Último giro de calibración* muestra el tiempo de la vuelta y el contraste.
+- `calibVelocidad`, `calibKick`, `calibGiroMax`, `calibPasadas` y `calibVueltas` se ajustan desde el dashboard, sin reiniciar. *Último giro de calibración* muestra el tiempo de la vuelta y el contraste.
 
 **Sigue pendiente, si lo anterior no basta:**
 - **Mejorar el agarre**: neumáticos o ruedas, reparto de peso, limpieza de la pista.

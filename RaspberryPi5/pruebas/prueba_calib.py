@@ -1,4 +1,4 @@
-# Calibración de los sensores exteriores con un giro de 360°: umbrales, fallo por poco contraste,
+# Calibración de los sensores exteriores con un giro de 3 vueltas de 360° en el sitio: umbrales, fallo por poco contraste,
 # inicio fuera de la línea y cancelación. Simulación sin hardware: no necesita el ESP32 ni pyserial.
 import sys, types, os, tempfile, json
 sys.modules.setdefault("serial", types.ModuleType("serial"))
@@ -42,8 +42,8 @@ assert c.comandosPendientes[-1].startswith(b"N,0,0,255"), c.comandosPendientes
 t, fi = simular(c)
 print(f"OK: fin en {t:.2f}s, giró {fi:.0f}°, umbrales {c.umbralIzq}/{c.umbralDer}, resultado {c.resultadoCalibracion}")
 assert c.calibracionValida and c.umbralIzq == 1750 and c.umbralDer == 1750 and c.resultadoCalibracion == "OK"
-assert 340 < fi < 366, "debe quedar casi donde empezó (una vuelta, no media ni dos)"
-assert c.calibContadas == 2
+assert 1060 < fi < 1086, "debe dar 3 vueltas completas (1080°) y quedar casi donde empezó"
+assert c.calibContadas == 6
 c.actualizar({"activo": "1", **ACCIONES}); assert c.robotActivo and not c.calibracionValida
 c.actualizar({"activo": "0"}); c.actualizar({"activo": "1", **ACCIONES}); assert not c.robotActivo, "segundo intento sin recalibrar"
 # Guardar ajustes no pisa los umbrales calibrados
@@ -54,7 +54,7 @@ c2 = nuevo(); c2.actualizar({"calibrar": "1"})
 t, fi = simular(c2, contraste_der=200)
 print(f"FALLA: fin en {t:.2f}s, giró {fi:.0f}°, resultado: {c2.resultadoCalibracion}")
 assert not c2.calibracionValida and c2.umbralIzq is None and "poco contraste" in c2.resultadoCalibracion
-assert 340 < fi < 366 and not c2.calibrando
+assert 1060 < fi < 1086 and not c2.calibrando
 
 # 3) Sin la línea bajo el sensor central al empezar: no gira y lo dice
 c3 = nuevo(); c3.actualizar({"calibrar": "1"})

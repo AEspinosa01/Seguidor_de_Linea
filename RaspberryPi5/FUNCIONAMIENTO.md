@@ -292,15 +292,15 @@ La diferencia es que ahora es una **máquina de estados** que avanza una vez por
 
 Los sensores exteriores son analógicos y su lectura cambia con la pista, la luz y la altura. Por eso **antes de cada intento** hay que calibrarlos con el botón **CALIBRAR** del dashboard. INICIAR no funciona sin una calibración correcta, y cada calibración sirve para **un solo** INICIAR: después de PARAR hay que volver a calibrar.
 
-**Cómo se hace.** Con el carrito detenido y **sobre la línea**, `iniciarCalibracion()` arranca una máquina de estados no bloqueante (como el giro) que avanza una vez por trama `S`. El carrito da **una vuelta completa de 360° sobre sí mismo, siempre hacia la izquierda**, así los dos sensores exteriores cruzan la línea sí o sí:
+**Cómo se hace.** Con el carrito detenido y **sobre la línea**, `iniciarCalibracion()` arranca una máquina de estados no bloqueante (como el giro) que avanza una vez por trama `S`. El carrito da **`calibVueltas` vueltas completas de 360° (3 por defecto) sobre sí mismo, siempre hacia la izquierda** (motor derecho adelante, izquierdo atrás), así los dos sensores exteriores cruzan la línea sí o sí varias veces:
 
 1. Gira a `calibVelocidad` (PWM). Si `calibKick` > 0, los primeros `calibKick` ms van a PWM 255 (golpe de arranque para vencer la inercia) y después a `calibVelocidad`.
 2. En cada trama se guardan el mínimo y el máximo de cada sensor exterior.
-3. **Cómo sabe que ya dio la vuelta (sin giroscopio).** Con el sensor central: empieza sobre la línea y cada vez que la vuelve a ver (cualquiera de los tres sensores centrales) después de perderla cuenta una **pasada**. Con línea delante y detrás del carrito hay 2 pasadas por vuelta: a los 180° (la ve por detrás) y a los 360° (otra vez delante). Al contar `calibPasadas` pasadas se detiene, justo cuando el sensor central toca el borde de la línea. Una pérdida de menos de `CALIB_REBOTE` (30 ms) es parpadeo del sensor y no cuenta. Como se cuenta con el sensor y no con el reloj, **no depende de cuánto patinen las ruedas**: si patina, tarda más pero da la vuelta.
-4. Al terminar la vuelta se evalúa la muestra:
+3. **Cómo sabe que ya dio la vuelta (sin giroscopio).** Con el sensor central: empieza sobre la línea y cada vez que la vuelve a ver (cualquiera de los tres sensores centrales) después de perderla cuenta una **pasada**. Con línea delante y detrás del carrito hay 2 pasadas por vuelta: a los 180° (la ve por detrás) y a los 360° (otra vez delante). Al contar `calibVueltas × calibPasadas` pasadas (6 por defecto) se detiene, justo cuando el sensor central toca el borde de la línea. Una pérdida de menos de `CALIB_REBOTE` (30 ms) es parpadeo del sensor y no cuenta. Como se cuenta con el sensor y no con el reloj, **no depende de cuánto patinen las ruedas**: si patina, tarda más pero da la vuelta.
+4. Al terminar las vueltas se evalúa la muestra:
    - Si los **dos** sensores tienen un contraste (máximo − mínimo) de al menos `CALIB_CONTRASTE_MIN`, la calibración es **correcta**: el umbral de cada sensor pasa a ser el punto medio entre su mínimo y su máximo, y se habilita INICIAR.
    - Si no, **falla** con *poco contraste*: se conservan los umbrales anteriores y el dashboard muestra el contraste obtenido. INICIAR sigue bloqueado.
-5. **Fallos antes de terminar:** si el sensor central no ve la línea en la primera trama, no gira y dice *el sensor central no ve la línea*. Si pasan `calibGiroMax` ms sin completar la vuelta, se detiene y dice cuántas pasadas contó (por ejemplo `1 de 2`).
+5. **Fallos antes de terminar:** si el sensor central no ve la línea en la primera trama, no gira y dice *el sensor central no ve la línea*. Si pasan `calibGiroMax` ms sin completar las vueltas, se detiene y dice cuántas pasadas contó (por ejemplo `4 de 6`).
 6. PARAR, la pérdida del enlace o un reinicio del ESP32 cancelan la calibración.
 
 Durante la calibración el NeoPixel se pone **azul** y el dashboard muestra **CALIBRANDO SENSORES** con el mínimo y el máximo de cada sensor en vivo.
@@ -313,10 +313,11 @@ Parámetros del dashboard (*Giro de calibración*, se guardan en `config.json`):
 |---|---|---|---|
 | `calibVelocidad` | 100–255 | 180 | PWM de las ruedas al girar. 180 es el mínimo para vencer la inercia del carrito. No lo limita la `velocidadMax` del perfil, solo el ±255 del ESP32 |
 | `calibKick` | 0–300 ms | 0 (off) | Golpe de arranque a PWM 255 al empezar a girar, luego `calibVelocidad` |
-| `calibGiroMax` | 2000–15000 ms | 6000 | Tiempo máximo para completar la vuelta; si se pasa, la calibración falla |
+| `calibGiroMax` | 2000–30000 ms | 12000 | Tiempo máximo para completar todas las vueltas; si se pasa, la calibración falla |
+| `calibVueltas` | 1–5 | 3 | Vueltas completas de 360° del giro de calibración |
 | `calibPasadas` | 1–2 | 2 | Pasadas por la línea que dan una vuelta completa: **2** si hay línea delante y detrás del carrito, **1** si la línea solo sigue hacia delante (inicio de pista) |
 
-Si `calibPasadas` no coincide con la pista el resultado es predecible: con **2** y línea solo delante, da **dos vueltas** (720°) en vez de una (la medición sigue siendo correcta, solo tarda más); con **1** y línea también detrás, se detiene a **media vuelta** (180°) y queda mirando hacia atrás.
+Si `calibPasadas` no coincide con la pista el resultado es predecible: con **2** y línea solo delante, da **el doble de vueltas** (6 en vez de 3; la medición sigue siendo correcta, solo tarda más y puede cortarse por `calibGiroMax`); con **1** y línea también detrás, da solo **la mitad** (a 3 pasadas = 1,5 vueltas) y queda mirando hacia atrás.
 
 Constantes, al principio de `cerebro.py`:
 
@@ -329,9 +330,9 @@ Constantes, al principio de `cerebro.py`:
 
 **Cómo ajustar el giro en pista.** El dashboard muestra, en el recuadro de calibración, *Último giro de calibración*: lo que tardó la vuelta y el contraste de cada sensor. Con eso:
 - **Da la vuelta, termina en OK y queda casi donde empezó**: no toques nada.
-- **Patina y tarda mucho** (más de 3–4 s): prueba `calibKick` 80–100 ms con `calibVelocidad` más baja (140–160), para que arranque fuerte y luego no patine. Sube `calibGiroMax` si se corta por tiempo.
+- **Patina y tarda mucho** (más de 9–10 s para las 3 vueltas): prueba `calibKick` 80–100 ms con `calibVelocidad` más baja (140–160), para que arranque fuerte y luego no patine. Sube `calibGiroMax` si se corta por tiempo.
 - **FALLÓ por poco contraste**: la vuelta se completó pero algún sensor exterior no vio diferencia entre la línea y el fondo. Revisa la altura y la sensibilidad de esos sensores.
-- **FALLÓ: no completó la vuelta**: el mensaje dice cuántas pasadas contó. `0 de 2` suele ser que el carrito no está sobre la línea o gira muy poco (sube `calibVelocidad`); `1 de 2`, que solo hay línea delante (pon `calibPasadas` en 1).
+- **FALLÓ: no completó las vueltas**: el mensaje dice cuántas pasadas contó. `0 de 6` suele ser que el carrito no está sobre la línea o gira muy poco (sube `calibVelocidad`); `3 de 6` (la mitad), que solo hay línea delante (pon `calibPasadas` en 1).
 - **Se sale de la línea o termina girado**: baja `calibVelocidad`; si termina girado unos grados, es la inercia: prueba una velocidad menor.
 Los cambios del dashboard valen al momento, sin reiniciar el servicio.
 
@@ -507,7 +508,7 @@ Parámetros de `/actualizar` (los mismos que antes):
 | `intervaloColor` | Milisegundos entre lecturas del sensor de color (20–500); se envía al ESP32 con `I,<ms>` | Sí |
 | `frenoCurva` | Perfil rápido: PWM que se resta a la base por cada unidad de \|error\| (0–100; 0 = desactivado). No baja de la base del perfil normal | Sí |
 | `perdidaLinea` | Milisegundos sin ver la línea tras los que el carrito se detiene (0–5000; 0 = desactivado, sección 5.0) | Sí |
-| `calibVelocidad`, `calibKick`, `calibGiroMax`, `calibPasadas` | Giro de calibración de 360°: PWM (100–255), ms de golpe de arranque a PWM 255 (0–300; 0 = off), tiempo máximo de la vuelta (2000–15000 ms) y pasadas por la línea por vuelta (1–2). Sección 5.5 | Sí |
+| `calibVelocidad`, `calibKick`, `calibGiroMax`, `calibPasadas`, `calibVueltas` | Giro de calibración: PWM (100–255), ms de golpe de arranque a PWM 255 (0–300; 0 = off), tiempo máximo (2000–30000 ms), pasadas por la línea por vuelta (1–2) y número de vueltas (1–5). Sección 5.5 | Sí |
 | `guardarColor` | Guarda la lectura actual (promedio de 0,5 s) como referencia: `FONDO`, `LINEA`, `ROJO`, `VERDE` o `AZUL`. Solo con el robot detenido | Sí |
 | `borrarColores` (1) | Borra las referencias de color. Solo con el robot detenido | Sí |
 | `accionRojo`, `accionVerde`, `accionAzul` | Acción de cada color para la carrera que arranca: `PERFIL`, `DETENER` o `RETROCEDER`. Solo se leen junto con `activo=1` | No |
@@ -560,8 +561,9 @@ Valores por defecto (primer arranque o archivo borrado), los mismos que tenía l
 | `perdidaLinea` | 1000 (ms; 0 = desactivado) |
 | `calibVelocidad` | 180 |
 | `calibKick` | 0 (ms; desactivado) |
-| `calibGiroMax` | 6000 (ms) |
+| `calibGiroMax` | 12000 (ms) |
 | `calibPasadas` | 2 |
+| `calibVueltas` | 3 |
 
 Los parámetros que había guardados en la NVS del ESP32 **no se migran solos**. Si tenías un ajuste fino, cópialo desde el dashboard antiguo antes de reprogramar el ESP32, o escríbelo en el dashboard nuevo.
 

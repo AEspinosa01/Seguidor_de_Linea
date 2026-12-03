@@ -202,7 +202,8 @@
     <p class="perfil-titulo" style="color:#82b1ff;">Giro de calibración (360° en el sitio)</p>
     <div class="input-group"><label>Velocidad del giro (PWM, 100-255):</label><input type="number" id="calibVelocidad" min="100" max="255"></div>
     <div class="input-group"><label>Golpe de arranque a PWM 255 (ms, 0 = off):</label><input type="number" id="calibKick" min="0" max="300"></div>
-    <div class="input-group"><label>Tiempo máximo para dar la vuelta (ms, 2000-15000):</label><input type="number" id="calibGiroMax" min="2000" max="15000"></div>
+    <div class="input-group"><label>Tiempo máximo para dar todas las vueltas (ms, 2000-30000):</label><input type="number" id="calibGiroMax" min="2000" max="30000"></div>
+    <div class="input-group"><label>Vueltas completas (1-5):</label><input type="number" id="calibVueltas" min="1" max="5"></div>
     <div class="input-group"><label>Pasadas por la línea por vuelta (2 = línea delante y detrás, 1 = solo delante):</label><input type="number" id="calibPasadas" min="1" max="2"></div>
     <button class="btn btn-save" onclick="guardarParametros()">Guardar Ajustes en la Raspberry Pi</button>
   </div>
@@ -459,6 +460,7 @@
             document.getElementById('calibKick').value = data.calibKick;
             document.getElementById('calibGiroMax').value = data.calibGiroMax;
             document.getElementById('calibPasadas').value = data.calibPasadas;
+            document.getElementById('calibVueltas').value = data.calibVueltas;
             cargadoInicial = true;
           }
         })
@@ -627,8 +629,9 @@
       let calibKick = document.getElementById('calibKick').value;
       let calibGiroMax = document.getElementById('calibGiroMax').value;
       let calibPasadas = document.getElementById('calibPasadas').value;
+      let calibVueltas = document.getElementById('calibVueltas').value;
 
-      fetch(`/actualizar?kp=${kp}&ki=${ki}&kd=${kd}&vBase=${vBase}&vMax=${vMax}&vBaseRapida=${vBaseRapida}&vMaxRapida=${vMaxRapida}&balance=${balance}&fPwm=${fPwm}&umbral=${umbral}&bNeo=${bNeo}&bTCS=${bTCS}&margenColor=${margenColor}&confirmColor=${confirmColor}&intervaloColor=${intervaloColor}&frenoCurva=${frenoCurva}&perdidaLinea=${perdidaLinea}&calibVelocidad=${calibVelocidad}&calibKick=${calibKick}&calibGiroMax=${calibGiroMax}&calibPasadas=${calibPasadas}`, { method: 'POST' })
+      fetch(`/actualizar?kp=${kp}&ki=${ki}&kd=${kd}&vBase=${vBase}&vMax=${vMax}&vBaseRapida=${vBaseRapida}&vMaxRapida=${vMaxRapida}&balance=${balance}&fPwm=${fPwm}&umbral=${umbral}&bNeo=${bNeo}&bTCS=${bTCS}&margenColor=${margenColor}&confirmColor=${confirmColor}&intervaloColor=${intervaloColor}&frenoCurva=${frenoCurva}&perdidaLinea=${perdidaLinea}&calibVelocidad=${calibVelocidad}&calibKick=${calibKick}&calibGiroMax=${calibGiroMax}&calibPasadas=${calibPasadas}&calibVueltas=${calibVueltas}`, { method: 'POST' })
         .then(res => res.text().then(texto => alert(res.ok
           ? 'Parámetros guardados permanentemente en la Raspberry Pi (config.json)'
           : 'Rechazado: ' + texto)));
