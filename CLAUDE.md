@@ -68,7 +68,7 @@ The whole program lives in one file and has three parts:
 
 ## Notes
 
-- Wi-Fi credentials are hardcoded in the original `.ino`. `setup()` blocks until Wi-Fi connects. The slave sketch has no Wi-Fi; on the Pi version the network is handled by `wifi.py`.
+- Wi-Fi credentials of the original `.ino` live in `ESP32_S3/credenciales.h`, which is git-ignored (copy `credenciales.h.ejemplo`); without it the sketch compiles but connects to nothing. Never commit real credentials: the repo is public. `setup()` blocks until Wi-Fi connects. The slave sketch has no Wi-Fi; on the Pi version the network is handled by `wifi.py`.
 - The NeoPixel shows state: orange while booting or connecting, red when stopped, green when running (`actualizarLEDEstado()`).
 - The robot always boots stopped: `robotActivo` is never saved to NVS.
 

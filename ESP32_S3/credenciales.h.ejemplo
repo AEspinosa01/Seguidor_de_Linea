@@ -1,0 +1,4 @@
+// Copia este archivo como credenciales.h (en esta misma carpeta) y escribe tu red.
+// credenciales.h está en .gitignore: la contraseña nunca se sube a Git.
+#define WIFI_SSID_CFG "NOMBRE_DE_TU_RED"
+#define WIFI_PASS_CFG "CLAVE_DE_TU_RED"

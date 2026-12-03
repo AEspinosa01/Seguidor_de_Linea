@@ -4,3 +4,6 @@ __pycache__/
 # Parámetros guardados por cerebro.py si se ejecuta dentro del repositorio
 RaspberryPi5/config.json
 RaspberryPi5/config.json.tmp
+
+# Credenciales Wi-Fi de la versión original (ESP32 solo): nunca se suben
+ESP32_S3/credenciales.h

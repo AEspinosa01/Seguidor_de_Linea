@@ -313,7 +313,7 @@ Valores por defecto (primer arranque o flash borrada):
 
 ## 12. Limitaciones y observaciones
 
-- **Credenciales Wi-Fi en el código**: el SSID y la contraseña están escritos en el `.ino`. No compartas el archivo tal cual.
+- **Credenciales Wi-Fi fuera del código**: el SSID y la contraseña van en `credenciales.h` (junto al `.ino`), que `.gitignore` excluye de Git. Copia `credenciales.h.ejemplo` como `credenciales.h` y escribe tu red; sin ese archivo el sketch compila pero no se conecta.
 - **Arranque bloqueado sin Wi-Fi**: si la red no está disponible, `setup()` se queda esperando y el robot nunca arranca.
 - **Giro bloqueante**: durante `ejecutarGiro()` el servidor web no responde, así que el botón PARAR tampoco funciona en ese momento.
 - **Intersecciones con bifurcaciones desactivadas**: las intersecciones simétricas dan error 0, así que el robot sigue recto.

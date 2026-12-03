@@ -12,8 +12,16 @@
 #include "esp_system.h" 
 
 // --- CREDENCIALES WI-FI ---
-const char* WIFI_SSID = "TU_RED";
-const char* WIFI_PASS = "TU_CLAVE";
+// Van en credenciales.h (junto a este archivo), que NO se sube a Git. Copia credenciales.h.ejemplo
+// como credenciales.h y pon tu red. Sin ese archivo compila, pero no se conecta a ninguna red.
+#if __has_include("credenciales.h")
+#include "credenciales.h"
+#else
+#define WIFI_SSID_CFG "TU_RED"
+#define WIFI_PASS_CFG "TU_CLAVE"
+#endif
+const char* WIFI_SSID = WIFI_SSID_CFG;
+const char* WIFI_PASS = WIFI_PASS_CFG;
 
 WebServer server(80);
 Preferences preferences;
