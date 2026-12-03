@@ -110,7 +110,7 @@ velDer = (velocidadBase - balance) - correccion      → limitadas a ±velocidad
 
 La maniobra de giro pasa por `PARADA` (100 ms) → `AVANCE` (150 ms) → `CIEGO` (250 ms) → `BUSQUEDA` (hasta que el sensor central ve línea, máx. 2 s).
 
-La calibración gira el carrito **3 vueltas de 360° sobre sí mismo** hacia la izquierda (motor derecho adelante, izquierdo atrás) a la velocidad base del **perfil rápido** (200 por defecto), sin importar el perfil activo, para que los dos sensores exteriores crucen la línea. Las vueltas se detectan con el sensor central (cuenta las veces que vuelve a ver la línea), así que no depende de cuánto patinen las ruedas. Al terminar comprueba si los dos sensores tienen suficiente contraste: si es así, el umbral de cada uno pasa a ser el punto medio entre su mínimo y su máximo; si no, falla. Los detalles y los parámetros están en [`FUNCIONAMIENTO.md`, sección 5.5](RaspberryPi5/FUNCIONAMIENTO.md#55-calibración-de-los-sensores-exteriores).
+La calibración gira el carrito **3 vueltas de 360° sobre sí mismo** hacia la izquierda (motor derecho adelante, izquierdo atrás) a `calibVelocidad` (170 por defecto, ajustable en el dashboard), con un golpe de arranque inicial de 150 ms a la velocidad máxima del perfil rápido, porque el motor derecho no arranca con un PWM bajo pero sí lo mantiene una vez girando, para que los dos sensores exteriores crucen la línea. Las vueltas se detectan con el sensor central (cuenta las veces que vuelve a ver la línea), así que no depende de cuánto patinen las ruedas. Al terminar comprueba si los dos sensores tienen suficiente contraste: si es así, el umbral de cada uno pasa a ser el punto medio entre su mínimo y su máximo; si no, falla. Los detalles y los parámetros están en [`FUNCIONAMIENTO.md`, sección 5.5](RaspberryPi5/FUNCIONAMIENTO.md#55-calibración-de-los-sensores-exteriores).
 
 ---
 
@@ -594,7 +594,8 @@ arduino-cli upload  --fqbn esp32:esp32:esp32s3 -p <COMx> ESP32_S3_Esclavo
 | `frenoCurva` | 0–100 | 0 | Perfil rápido: PWM que se resta a la base por cada unidad de \|error\| (0 = desactivado). No baja de la base del perfil normal |
 | `rectoPerdida` | 0–2000 ms | 300 | Ms que sigue **recto sin corregir** al perder la línea de golpe yendo centrado (p. ej. en una marca de color), a ver si la recupera. 0 = desactivado |
 | `perdidaLinea` | 0–5000 ms | 1000 | Ms sin que ningún IR digital vea la línea tras los que el carrito se detiene (0 = desactivado). No cuenta en giros, pausa por color ni reversa |
-| `calibKick` | 0–300 ms | 0 | Golpe de arranque a PWM 255 al empezar a girar (0 = desactivado) |
+| `calibVelocidad` | 100–255 | 170 | PWM del giro de calibración (después del golpe de arranque) |
+| `calibKick` | 0–300 ms | 150 | Golpe de arranque a la velocidad máxima del perfil rápido al empezar a girar (0 = desactivado) |
 | `calibGiroMax` | 2000–30000 ms | 12000 | Tiempo máximo para completar todas las vueltas; si se pasa, la calibración falla |
 | `calibVueltas` | 1–5 | 3 | Vueltas completas de 360° que da el carrito al calibrar |
 | `calibPasadas` | 1–2 | 2 | Pasadas por la línea que dan una vuelta: 2 = línea delante y detrás del carrito, 1 = solo delante (inicio de pista) |

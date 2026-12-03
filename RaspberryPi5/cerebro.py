@@ -64,8 +64,11 @@ RECTO_ERROR_MAX    = 2
 # Con línea delante y detrás hay 2 pasadas por vuelta (a los 180° y a los 360°); si la línea solo
 # sigue hacia delante (inicio de pista) hay 1 (parámetro calibPasadas). Así no depende de cuánto patine.
 # Los CALIB_* siguientes son los valores por defecto de los parámetros del dashboard
-# (calibKick, calibGiroMax, calibPasadas, calibVueltas). Da calibVueltas vueltas (3 por defecto)
-# a la velocidad base del PERFIL RÁPIDO (velocidadBaseRapida) y se detiene cuando el sensor central completa calibVueltas × calibPasadas pasadas.
+# (calibVelocidad, calibKick, calibGiroMax, calibPasadas, calibVueltas). Da calibVueltas vueltas (3 por defecto)
+# a calibVelocidad, con un golpe de arranque inicial de calibKick ms a la velocidad máxima del perfil rápido
+# (el motor derecho no arranca con un PWM bajo, pero una vez girando sí lo mantiene), y se detiene cuando el sensor central completa calibVueltas × calibPasadas pasadas.
+CALIB_VELOCIDAD     = 170   # PWM del giro, tras el golpe de arranque (100-255)
+CALIB_KICK_MS       = 150   # ms de golpe de arranque a la velocidad máxima del perfil rápido (0 = sin golpe)
 CALIB_GIRO_MAX      = 12000 # ms máximos para completar todas las vueltas; si no, la calibración falla
 CALIB_PASADAS       = 2     # Pasadas por la línea que dan una vuelta completa (2 = línea delante y detrás)
 CALIB_VUELTAS       = 3     # Vueltas completas que da el carrito al calibrar
@@ -130,7 +133,8 @@ PARAMETROS_POR_DEFECTO = {
     "frenoCurva": 0,        # Perfil rápido: PWM que se resta a la base por cada unidad de |error|
     "perdidaLinea": 1000,   # ms sin ver la línea (ningún sensor digital) tras los que el carrito se detiene; 0 = off
     "rectoPerdida": 300,    # ms que sigue recto sin corregir al perder la línea yendo centrado; 0 = off
-    "calibKick": 0,                          # ms de golpe de arranque (PWM 255) al empezar a girar; 0 = off
+    "calibVelocidad": CALIB_VELOCIDAD,       # PWM del giro de calibración (100-255)
+    "calibKick": CALIB_KICK_MS,              # ms de golpe de arranque (velocidad máxima del perfil rápido) al empezar a girar; 0 = off
     "calibGiroMax": CALIB_GIRO_MAX,          # ms máximos para completar todas las vueltas (2000-30000)
     "calibPasadas": CALIB_PASADAS,           # pasadas por la línea por vuelta: 2 (delante y detrás) o 1 (solo delante)
     "calibVueltas": CALIB_VUELTAS,           # vueltas completas del giro de calibración (1-5)
@@ -147,7 +151,7 @@ PARAMETROS_POR_DEFECTO = {
 # entero en lugar de guardarse como 0 (un campo vacío del dashboard dejaría kp = 0 o vBase = 0)
 CLAVES_ENTERAS = ("umbral", "vBase", "vMax", "vBaseRapida", "vMaxRapida", "balance", "fPwm", "bNeo", "bTCS",
                   "margenColor", "confirmColor", "intervaloColor", "frenoCurva", "perdidaLinea", "rectoPerdida",
-                  "calibKick", "calibGiroMax", "calibPasadas", "calibVueltas",
+                  "calibVelocidad", "calibKick", "calibGiroMax", "calibPasadas", "calibVueltas",
                   "activo", "calibrar", "giros", "rapido", "colores", "borrarColores", "borrarBifurcaciones")
 CLAVES_REALES = ("kp", "ki", "kd")
 
@@ -249,8 +253,9 @@ class Cerebro:
         self.inicioCalibracion = 0.0
         self.calibMin = [4095, 4095]    # [izquierdo, derecho]
         self.calibMax = [0, 0]
-        # Parámetros del giro (dashboard); la velocidad del giro es la base del perfil rápido
-        self.calibKickMs = 0
+        # Parámetros del giro (dashboard)
+        self.calibVelocidad = CALIB_VELOCIDAD
+        self.calibKickMs = CALIB_KICK_MS
         self.calibGiroMaxMs = CALIB_GIRO_MAX
         self.calibPasadas = CALIB_PASADAS
         self.calibVueltas = CALIB_VUELTAS
@@ -383,6 +388,7 @@ class Cerebro:
         self.frenoCurva = constrain(leer("frenoCurva", int), 0, 100)
         self.tiempoPerdidaLinea = constrain(leer("perdidaLinea", int), 0, 5000)
         self.tiempoRectoPerdida = constrain(leer("rectoPerdida", int), 0, 2000)
+        self.calibVelocidad = constrain(leer("calibVelocidad", int), 100, 255)
         self.calibKickMs = constrain(leer("calibKick", int), 0, 300)
         self.calibGiroMaxMs = constrain(leer("calibGiroMax", int), 2000, 30000)
         self.calibPasadas = constrain(leer("calibPasadas", int), 1, 2)
@@ -444,6 +450,7 @@ class Cerebro:
             "frenoCurva": self.frenoCurva,
             "perdidaLinea": self.tiempoPerdidaLinea,
             "rectoPerdida": self.tiempoRectoPerdida,
+            "calibVelocidad": self.calibVelocidad,
             "calibKick": self.calibKickMs,
             "calibGiroMax": self.calibGiroMaxMs,
             "calibPasadas": self.calibPasadas,
@@ -945,11 +952,11 @@ class Cerebro:
                                      transcurrido=transcurrido)
             return self.moverMotores(0, 0)
 
-        # Gira a la velocidad base del perfil rápido, sea cual sea el perfil activo. Golpe de arranque:
-        # al empezar, la velocidad máxima del perfil rápido para vencer la inercia
-        velocidad = self.velocidadBaseRapida
+        # Gira a calibVelocidad. Golpe de arranque: al empezar, la velocidad máxima del perfil rápido
+        # para vencer la inercia (el motor derecho no arranca con un PWM bajo), y luego baja
+        velocidad = self.calibVelocidad
         if self.calibKickMs > 0 and transcurrido < self.calibKickMs / 1000:
-            velocidad = max(self.velocidadBaseRapida, self.velocidadMaxRapida)
+            velocidad = max(self.calibVelocidad, self.velocidadMaxRapida)
         # Siempre a la izquierda (motor izquierdo atrás, derecho adelante) y sin moverMotores()
         return -velocidad, velocidad
 
@@ -1172,6 +1179,7 @@ class Cerebro:
                 "perdidaLinea": self.tiempoPerdidaLinea,
                 "rectoPerdida": self.tiempoRectoPerdida,
                 "rectosSinLinea": self.rectosSinLinea,
+                "calibVelocidad": self.calibVelocidad,
                 "calibKick": self.calibKickMs,
                 "calibGiroMax": self.calibGiroMaxMs,
                 "calibPasadas": self.calibPasadas,
@@ -1328,6 +1336,9 @@ class Cerebro:
                 huboCambioParametros = True
             if "rectoPerdida" in args:
                 self.tiempoRectoPerdida = constrain(aEntero(args["rectoPerdida"]), 0, 2000)
+                huboCambioParametros = True
+            if "calibVelocidad" in args:
+                self.calibVelocidad = constrain(aEntero(args["calibVelocidad"]), 100, 255)
                 huboCambioParametros = True
             if "calibKick" in args:
                 self.calibKickMs = constrain(aEntero(args["calibKick"]), 0, 300)

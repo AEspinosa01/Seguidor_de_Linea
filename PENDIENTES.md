@@ -45,7 +45,7 @@ Ahora la calibración **gira 3 vueltas completas (360° cada una) a la izquierda
 
 1. **Colocar el carrito**: sobre un tramo recto, con la línea bajo el sensor central y **línea también detrás** (pasadas = 2), con ~20 cm libres alrededor. Si el carrito está en el inicio de pista y solo hay línea delante, pon `calibPasadas` = 1 y guarda ajustes.
 2. **Calibrar** y observar: debe dar 3 vueltas y quedar casi donde empezó. Mirar *Último giro de calibración*: tiempo de las vueltas y contraste izq/der. Anótalos.
-3. **Si no termina** (`FALLÓ: no completó la vuelta ... X de Y pasadas`): sube la velocidad base del perfil rápido o prueba `calibKick` 80–100. Si el carrito no estaba sobre la línea, lo dice y no gira.
+3. **Si no termina** (`FALLÓ: no completó la vuelta ... X de Y pasadas`): sube `calibVelocidad` o `calibKick` (golpe de arranque). Si el carrito no estaba sobre la línea, lo dice y no gira.
 4. **Si termina antes de tiempo** (media vuelta): hay línea detrás pero `calibPasadas` = 1. **Si da seis vueltas**: `calibPasadas` = 2 con línea solo delante. Para menos vueltas, baja `calibVueltas`.
 5. **Si falla por poco contraste**: la vuelta fue completa pero un sensor exterior no distingue línea y fondo; revisar altura/sensibilidad de ese sensor.
 6. **Repite 5 calibraciones seguidas** con tus mejores valores: todas deben salir OK. Anota los valores finales para el informe.
@@ -97,7 +97,7 @@ Con esos números se puede repetir el análisis de `RaspberryPi5/pruebas/analisi
 **Hecho en la actualización 2 (02/12/2026), falta probarlo en pista (sección 0b):**
 - El giro es ahora de **3 vueltas de 360° en el sitio** (`calibVueltas`), siempre a la izquierda. Los sensores exteriores barren toda la circunferencia y cruzan la línea sí o sí.
 - La vuelta se cuenta con el sensor central (pasadas por la línea), así que no depende del patinaje; falla con mensaje si no empieza sobre la línea o si pasa `calibGiroMax`.
-- La velocidad del giro es la base del **perfil rápido** (se ajusta en *Perfil rápido*); `calibKick`, `calibGiroMax`, `calibPasadas` y `calibVueltas` se ajustan desde el dashboard, sin reiniciar. *Último giro de calibración* muestra el tiempo de la vuelta y el contraste.
+- La velocidad del giro es `calibVelocidad` (170) con un golpe de arranque inicial `calibKick` (150 ms, a la velocidad máxima del perfil rápido) porque el motor derecho no arranca con PWM bajo; `calibKick`, `calibGiroMax`, `calibPasadas` y `calibVueltas` se ajustan desde el dashboard, sin reiniciar. *Último giro de calibración* muestra el tiempo de la vuelta y el contraste.
 
 **Sigue pendiente, si lo anterior no basta:**
 - **Mejorar el agarre**: neumáticos o ruedas, reparto de peso, limpieza de la pista.
