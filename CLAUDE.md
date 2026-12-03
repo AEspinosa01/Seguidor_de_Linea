@@ -71,3 +71,7 @@ The whole program lives in one file and has three parts:
 - Wi-Fi credentials are hardcoded in the original `.ino`. `setup()` blocks until Wi-Fi connects. The slave sketch has no Wi-Fi; on the Pi version the network is handled by `wifi.py`.
 - The NeoPixel shows state: orange while booting or connecting, red when stopped, green when running (`actualizarLEDEstado()`).
 - The robot always boots stopped: `robotActivo` is never saved to NVS.
+
+## Bitácora (Git)
+
+La bitácora del curso es el historial de Git (rama `main`, sin reescribir commits ya publicados). Cada commit va en español, con un asunto que diga **qué** cambió y un cuerpo que diga **por qué** (el problema observado) y, cuando se probó, el **resultado en pista**. Un commit por cambio probado; los pendientes se actualizan en `PENDIENTES.md` en el mismo commit. Vista de bitácora: `git log --reverse --date=short --format="%ad  %h  %s%n%b"`.
