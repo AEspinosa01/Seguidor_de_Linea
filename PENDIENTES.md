@@ -10,7 +10,7 @@ Estado del proyecto al 02/12/2026 (versión Raspberry Pi 5 + ESP32-S3; el resto 
 | Control en perfil rápido | 🔧 Se pierde algo de control; `frenoCurva` (0 = off) listo para ajustar en pista |
 | Pausa por color | ✅ Pasó de 5 s a 10 s, como pide el enunciado |
 | Giro de calibración | 🔧 Actualización 2: gira **3 vueltas de 360° en el sitio** (las vueltas se cuentan con el sensor central, sin depender del patinaje); velocidad, golpe de arranque, tiempo máximo, pasadas y número de vueltas (3 por defecto) ajustables desde el dashboard; probada en simulación, falta probarla en pista (sección 0b) |
-| Bifurcación en Y (rama `bifurcaciones`) | 🔧 Detector y contador en el dashboard, probados en simulación (`prueba_bifurcacion.py`); falta probarlos en pista. El carrito **no gira** en las intersecciones mientras se desarrolla (`GIROS_ACTIVOS = False`). Siguiente: decidir el lado con la memoria de los sensores exteriores y girar |
+| Bifurcación en Y (rama `bifurcaciones`) | ✅ Detector y contador en el dashboard: probados en simulación (`prueba_bifurcacion.py`) y confirmados en el carrito (02/12/2026, «funciona genial»). El carrito **no gira** en las intersecciones mientras se desarrolla (`GIROS_ACTIVOS = False`). Siguiente: decidir el lado con la memoria de los sensores exteriores y girar |
 | Sensores exteriores (polaridad) | ✅ Correctos tal como están: marca = lectura por **encima** del umbral. No tocar |
 | Wi-Fi: redes conocidas + hotspot | 🔧 Implementado y probado en simulación (`prueba_wifi.py`); falta probarlo en la Pi (sección 5) |
 | Conteo de segmentos rojo/verde/azul | 🔧 Implementado y probado en simulación (`conteoColores`, tarjeta en el dashboard); falta confirmar en pista que cuenta cada marca una sola vez |
