@@ -273,6 +273,21 @@ Igual que antes:
 - Cada sensor exterior tiene su propio umbral (`umbralIzq`, `umbralDer`), que fija la calibración (sección 5.5). Antes de la primera calibración correcta los dos usan el umbral manual `umbralGiro`.
 - Hay **intersección** cuando los dos laterales digitales ven línea a la vez.
 
+**Estado actual (rama `bifurcaciones`).** Mientras se desarrolla la bifurcación en Y, el carrito **no gira** en las intersecciones: la constante `GIROS_ACTIVOS` está en `False`, así que la maniobra de la sección 5.4 existe pero no se dispara, y el botón BIFURCACIONES del dashboard se quitó (el parámetro `giros` sigue en la configuración pero no hace nada). Lo único que hay es el **detector de Y** de la sección 5.3b.
+
+### 5.3b Detector de bifurcaciones en Y
+
+`detectarBifurcacionY()` corre en cada trama `S` (también con el carrito parado, pero no mientras calibra) y **no mueve los motores**: solo cuenta. Mira los 5 sensores digitales (1 = línea) y busca el momento en que una sola línea se parte en dos:
+
+1. **Tronco:** el sensor central sobre la línea y como mucho 3 sensores activos. Se anota el instante del último tronco visto.
+2. **Hueco:** el sensor central **sin** línea, con línea a su izquierda (lateral o central izquierdo) **y** a su derecha (central derecho o lateral). Ejemplos: `1 1 0 1 1`, `0 1 0 1 0`, `1 0 0 0 1`. Una recta, una curva, una T o un cruce (todos los sensores a la vez) no lo producen.
+3. **Cuenta una Y** si el hueco aparece menos de `BIF_TRONCO_VENTANA` (0,5 s) después de un tronco y dura seguido `BIF_CONFIRMACION` (30 ms, filtra el parpadeo de un sensor).
+4. **Una sola vez por Y:** hasta que el hueco desaparezca `BIF_REARME` (0,5 s) no se arma otra cuenta.
+
+El contador (`conteoBifurcaciones`, en `/estado` como `bifurcaciones`, y el patrón de la última como `bifPatron`) se pone a cero en cada ARRANCAR, se conserva al PARAR y se puede poner a cero con el botón **PONER A CERO** del dashboard (`borrarBifurcaciones=1`). Como cuenta con el carrito parado, se puede **arrastrar a mano sobre la Y** y mirar el contador sin riesgo. Probado en simulación con `prueba_bifurcacion.py`.
+
+**Si en pista no cuenta o cuenta de más:** `BIF_CONFIRMACION` más baja si la Y pasa muy rápido y se pierde; más alta si cuenta de más por parpadeos. Si cuenta dos veces la misma Y, sube `BIF_REARME`. El patrón guardado de la última detección (`bifPatron`) dice qué vieron los sensores.
+
 ### 5.4 Maniobra de giro (ahora no bloqueante)
 
 La secuencia y los tiempos son los mismos que en `ejecutarGiro()` original:
@@ -512,7 +527,8 @@ Parámetros de `/actualizar` (los mismos que antes):
 | `borrarColores` (1) | Borra las referencias de color. Solo con el robot detenido | Sí |
 | `accionRojo`, `accionVerde`, `accionAzul` | Acción de cada color para la carrera que arranca: `PERFIL`, `DETENER` o `RETROCEDER`. Solo se leen junto con `activo=1` | No |
 | `calibrar` (1) | Inicia la calibración de los sensores exteriores (solo con enlace y el robot detenido) | No |
-| `giros` (0/1) | Activa o desactiva las bifurcaciones | Sí |
+| `giros` (0/1) | (Sin efecto en la rama `bifurcaciones`: `GIROS_ACTIVOS` está apagado) | Sí |
+| `borrarBifurcaciones` (1) | Pone a cero el contador de bifurcaciones en Y | No |
 | `umbral` | Umbral manual de los sensores analógicos, usado solo mientras no hay calibración | Sí |
 | `kp`, `ki`, `kd` | Constantes del PID | Sí |
 | `vBase`, `vMax` | Velocidad base y máxima del perfil normal (0–255) | Sí |

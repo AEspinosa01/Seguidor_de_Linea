@@ -116,6 +116,19 @@
     </div>
   </div>
 
+  <!-- BIFURCACIONES EN Y DETECTADAS (también con el carrito parado; se ponen a cero en cada ARRANCAR) -->
+  <div class="card">
+    <h3 style="margin-top:0; color: #ce93d8;">Bifurcaciones en Y detectadas</h3>
+    <div class="conteo-container">
+      <div class="conteo-box" style="border-color:#ce93d8;"><div class="conteo-nombre" style="color:#ce93d8;">BIFURCACIONES Y</div><div id="conteoBif" class="conteo-num">0</div></div>
+    </div>
+    <div class="calib-info">
+      Sensores al detectar la última (izq · c.izq · centro · c.der · der): <strong id="bifPatron">-</strong>
+    </div>
+    <p style="font-size:12px; color:#aaa; margin:8px 0 4px 0;">Cuenta una Y cuando una sola línea se parte en dos con un hueco en el sensor central. Funciona también con el carrito parado: arrástralo a mano sobre la Y. El carrito de momento no gira en las bifurcaciones.</p>
+    <button class="btn btn-cancelar" onclick="borrarBifurcaciones()">PONER A CERO</button>
+  </div>
+
   <!-- SEGMENTOS DE COLOR ENCONTRADOS (en vivo; se ponen a cero en cada ARRANCAR) -->
   <div class="card">
     <h3 style="margin-top:0; color: #ffd740;">Segmentos de color encontrados</h3>
@@ -169,7 +182,6 @@
     <div style="background: #2a2a2a; padding: 10px; border-radius: 6px; margin-top: 10px;">
       <h4 style="margin: 0 0 10px 0; color: #29b6f6;">Configuración de Memoria</h4>
       <div class="input-group"><label>Umbral manual (solo sin calibrar):</label><input type="number" id="umbral" min="0" max="4095"></div>
-      <button id="btnGiros" class="btn btn-toggle" onclick="toggleGiros()">BIFURCACIONES: DESACTIVADAS</button>
     </div>
   </div>
 
@@ -227,7 +239,6 @@
 
   <script>
     let cargadoInicial = false;
-    let estadoGiros = false;
     let estadoCalibrado = false;
     let estadoRapido = false;
 
@@ -415,15 +426,8 @@
             badge.className = "status status-off";
           }
 
-          let btnG = document.getElementById('btnGiros');
-          estadoGiros = data.giros;
-          if(estadoGiros) {
-              btnG.innerText = "BIFURCACIONES: ACTIVADAS";
-              btnG.style.background = "#00c853";
-          } else {
-              btnG.innerText = "BIFURCACIONES: DESACTIVADAS";
-              btnG.style.background = "#ff9800";
-          }
+          document.getElementById('conteoBif').innerText = data.bifurcaciones;
+          document.getElementById('bifPatron').innerText = data.bifPatron;
 
           let btnP = document.getElementById('btnPerfil');
           estadoRapido = data.rapido;
@@ -602,8 +606,8 @@
       fetch('/actualizar?calibrar=1', { method: 'POST' }).then(() => actualizar());
     }
     
-    function toggleGiros() {
-      fetch(`/actualizar?giros=${!estadoGiros ? 1 : 0}`, { method: 'POST' }).then(() => actualizar());
+    function borrarBifurcaciones() {
+      fetch('/actualizar?borrarBifurcaciones=1', { method: 'POST' }).then(() => actualizar());
     }
 
     function guardarParametros() {

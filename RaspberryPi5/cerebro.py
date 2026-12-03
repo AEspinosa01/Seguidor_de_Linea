@@ -39,6 +39,18 @@ GIRO_PARADA       = 0.100  # Detenerse
 GIRO_AVANCE       = 0.150  # Avanzar recto para centrar el eje sobre el cruce
 GIRO_CIEGO        = 0.250  # Girar a ciegas para salir de la línea actual
 GIRO_BUSQUEDA_MAX = 2.0    # Seguir girando hasta que el centro vea línea
+# Mientras se desarrolla la detección de bifurcaciones en Y, el carrito NO gira en las intersecciones:
+# la maniobra de giro (iniciarGiro / avanzarGiro) sigue en el código pero no se dispara
+GIROS_ACTIVOS = False
+
+# --- DETECCIÓN DE BIFURCACIONES EN Y ---
+# Una Y se ve en el array digital como una sola línea (el tronco: el sensor central sobre la línea y
+# como mucho 3 sensores activos) que se parte en DOS líneas separadas por un hueco: el sensor central
+# sin línea con línea a su izquierda Y a su derecha (p. ej. 1 1 0 1 1, 0 1 0 1 0 o 1 0 0 0 1).
+# Ni una recta, ni una curva, ni un cruce o una T (todos los sensores a la vez) producen ese hueco.
+BIF_TRONCO_VENTANA = 0.5    # s: el hueco solo vale si se vio el tronco en este tiempo antes
+BIF_CONFIRMACION   = 0.030  # s que el hueco debe durar seguido (filtra el parpadeo de un sensor)
+BIF_REARME         = 0.5    # s sin hueco para poder contar otra bifurcación (cuenta cada Y una vez)
 
 # --- CALIBRACIÓN DE LOS SENSORES EXTERIORES ---
 # El carrito gira UNA VUELTA COMPLETA (360°) sobre sí mismo hacia la izquierda, así los dos sensores
@@ -130,7 +142,7 @@ PARAMETROS_POR_DEFECTO = {
 CLAVES_ENTERAS = ("umbral", "vBase", "vMax", "vBaseRapida", "vMaxRapida", "balance", "fPwm", "bNeo", "bTCS",
                   "margenColor", "confirmColor", "intervaloColor", "frenoCurva", "perdidaLinea",
                   "calibKick", "calibGiroMax", "calibPasadas", "calibVueltas",
-                  "activo", "calibrar", "giros", "rapido", "colores", "borrarColores")
+                  "activo", "calibrar", "giros", "rapido", "colores", "borrarColores", "borrarBifurcaciones")
 CLAVES_REALES = ("kp", "ki", "kd")
 
 # --- TELEMETRÍA DEL ENLACE (intervalo entre tramas S; el ESP32 las manda cada 10 ms) ---
@@ -256,6 +268,14 @@ class Cerebro:
         # Segmentos de color encontrados en la carrera. Se ponen a cero en cada ARRANCAR y se
         # conservan al PARAR para poder leerlos después
         self.conteoColores = {color: 0 for color in COLORES_ACCION}
+        # Bifurcaciones en Y detectadas. Se cuentan también con el carrito parado (arrastrado a mano
+        # sobre la pista), se ponen a cero en cada ARRANCAR y se conservan al PARAR
+        self.conteoBifurcaciones = 0
+        self.bifUltimoPatron = "-"      # Lectura de los 5 sensores digitales en el momento de contarla
+        self.bifTroncoVisto = None      # Instante del último fotograma con tronco (línea única bajo el eje)
+        self.bifHuecoDesde = None       # Desde cuándo dura el hueco (solo si venía de un tronco)
+        self.bifContada = False         # La Y actual ya se contó: hasta que el hueco desaparezca no cuenta otra
+        self.bifSinHuecoDesde = None
 
         self.error = 0
         self.ultimoError = 0
@@ -663,6 +683,8 @@ class Cerebro:
         if self.calibrando:
             return self.avanzarCalibracion(extIzq, extDer, bool(irCentIzq or irCentro or irCentDer), ahora)
 
+        self.detectarBifurcacionY(ahora)
+
         if not self.robotActivo:
             self.faseGiro = None
             return self.moverMotores(0, 0)
@@ -690,7 +712,7 @@ class Cerebro:
 
         interseccionDetectada = irLatIzq == 1 and irLatDer == 1
 
-        if self.girosHabilitados and interseccionDetectada:
+        if GIROS_ACTIVOS and self.girosHabilitados and interseccionDetectada:
             self.iniciarGiro(self.direccionProximoGiro, ahora)
             self.direccionProximoGiro = -1
             return self.avanzarGiro(irCentro, ahora)
@@ -708,6 +730,47 @@ class Cerebro:
         velDer = int(baseDer - self.correccionPID)
 
         return self.moverMotores(velIzq, velDer)
+
+    def detectarBifurcacionY(self, ahora):
+        """Cuenta una bifurcación en Y cuando el tronco se parte en dos líneas con un hueco en el centro.
+        Solo mira los 5 sensores digitales (1 = línea) y no mueve los motores. Cuenta cada Y una sola vez:
+        hasta que el hueco desaparece BIF_REARME segundos no vuelve a armarse."""
+        latIzq, cIzq, centro, cDer, latDer = self.lecturasIR[1:6]
+        activos = latIzq + cIzq + centro + cDer + latDer
+        hueco = centro == 0 and (latIzq or cIzq) and (cDer or latDer)
+
+        if centro == 1 and activos <= 3:
+            self.bifTroncoVisto = ahora      # Una sola línea bajo el eje: el tronco de la Y
+
+        if not hueco:
+            self.bifHuecoDesde = None
+            if self.bifContada:
+                if self.bifSinHuecoDesde is None:
+                    self.bifSinHuecoDesde = ahora
+                elif ahora - self.bifSinHuecoDesde >= BIF_REARME:
+                    self.bifContada = False
+                    self.bifSinHuecoDesde = None
+            return
+
+        self.bifSinHuecoDesde = None
+        if self.bifContada:
+            return
+        if self.bifHuecoDesde is None:
+            if self.bifTroncoVisto is None or ahora - self.bifTroncoVisto > BIF_TRONCO_VENTANA:
+                return                       # Hueco sin tronco antes: no es una Y
+            self.bifHuecoDesde = ahora
+        if ahora - self.bifHuecoDesde >= BIF_CONFIRMACION:
+            self.conteoBifurcaciones += 1
+            self.bifContada = True
+            self.bifUltimoPatron = " ".join(str(int(s)) for s in (latIzq, cIzq, centro, cDer, latDer))
+            print(f"-> Bifurcación Y detectada (n.º {self.conteoBifurcaciones}, sensores {self.bifUltimoPatron})")
+
+    def reiniciarBifurcaciones(self):
+        self.conteoBifurcaciones = 0
+        self.bifUltimoPatron = "-"
+        self.bifHuecoDesde = None
+        self.bifContada = False
+        self.bifSinHuecoDesde = None
 
     def vigilarPerdidaLinea(self, activos, ahora):
         """Detiene el carrito si lleva tiempoPerdidaLinea ms sin que ningún sensor digital vea la
@@ -1051,6 +1114,8 @@ class Cerebro:
                 "accionEnCurso": self.accionColor,
                 "ultimaAccion": self.ultimaAccion,
                 "conteoColores": dict(self.conteoColores),
+                "bifurcaciones": self.conteoBifurcaciones,
+                "bifPatron": self.bifUltimoPatron,
                 "perfilActivoRapido": self.perfilActivoRapido(),
                 "kp": self.Kp,
                 "ki": self.Ki,
@@ -1132,6 +1197,7 @@ class Cerebro:
                         self.accionesColor = acciones
                         self.reiniciarAccionesColor()
                         self.conteoColores = {color: 0 for color in COLORES_ACCION}
+                        self.reiniciarBifurcaciones()
                         self.ultimaAccion = "NINGUNA"
                         self.motivoParada = "NINGUNO"
                         self.inicioPerdidaLinea = None
@@ -1244,6 +1310,8 @@ class Cerebro:
                                               for i in range(4)]
                     print(f"-> Referencia de color {clave}: {self.coloresRef[clave]}")
                     huboCambioParametros = True
+            if "borrarBifurcaciones" in args and aEntero(args["borrarBifurcaciones"]) == 1:
+                self.reiniciarBifurcaciones()
             if "borrarColores" in args and aEntero(args["borrarColores"]) == 1 and not self.robotActivo:
                 self.coloresRef = {}
                 huboCambioParametros = True

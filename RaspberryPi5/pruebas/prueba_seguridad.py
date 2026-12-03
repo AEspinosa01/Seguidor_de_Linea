@@ -73,11 +73,16 @@ c = nuevo(); c.accionColor = "RETROCEDER"; c.inicioAccion = 1.0
 for t in (1.0, 2.0, 3.9):
     assert trama(c, SIN_LINEA, t) is not None and c.robotActivo
 c = nuevo(); c.girosHabilitados = True
+trama(c, "S,0,1,0,0,0,1,0", 1.0)
+assert c.faseGiro is None                                           # GIROS_ACTIVOS apagado: no gira en la intersección
+cb.GIROS_ACTIVOS = True
+c = nuevo(); c.girosHabilitados = True
 trama(c, "S,0,1,0,0,0,1,0", 1.0)                                    # intersección: arranca el giro
 assert c.faseGiro is not None
 trama(c, "S,0,0,0,0,0,0,0", 1.5)
 trama(c, "S,0,0,0,0,0,0,0", 3.6)                                    # el giro termina por tiempo (GIRO_BUSQUEDA_MAX)
 assert c.faseGiro is None and c.robotActivo                         # y no cuenta lo que duró
+cb.GIROS_ACTIVOS = False
 print("PÉRDIDA DE LÍNEA: NO CUENTA EN ACCIONES NI GIROS OK")
 
 # Parámetro del dashboard: se guarda, se limita a 0-5000 y se ve en /estado
