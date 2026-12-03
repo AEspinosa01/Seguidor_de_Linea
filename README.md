@@ -18,7 +18,7 @@ Las dos placas se comunican por **UART a 460800 baudios** con un protocolo de te
 ## Características
 
 - **PID a 100 Hz**: el ESP32 envía los 7 sensores IR cada 10 ms y la Pi responde con las velocidades de los motores.
-- **Bifurcaciones con memoria**: los sensores exteriores analógicos recuerdan hacia qué lado girar en la próxima intersección. *(En la rama `bifurcaciones` el carrito aún no gira: solo detecta y cuenta las bifurcaciones en Y, ver [`FUNCIONAMIENTO.md`, sección 5.3b](RaspberryPi5/FUNCIONAMIENTO.md).)*
+- **Bifurcaciones en Y con marca**: una marca negra previa (sensores exteriores) indica el lado; al verla el carrito baja a `vMinima`, al encontrar la Y toma esa rama sin detenerse (izquierda si no hubo marca) y recupera la velocidad. Botón para activar o desactivar la detección. Ver [`FUNCIONAMIENTO.md`, sección 5.3c](RaspberryPi5/FUNCIONAMIENTO.md).
 - **Dos perfiles de velocidad** (normal y rápido), cada uno con su velocidad base y su velocidad máxima, seleccionables desde el dashboard. En el rápido, un **freno en curvas** opcional baja la velocidad según el error.
 - **Calibración antes de cada intento**: el carrito gira sobre sí mismo, mide el mínimo y el máximo de cada sensor exterior y fija un umbral propio para cada uno.
 - **Giro no bloqueante**: la maniobra en la intersección es una máquina de estados; el dashboard y el botón PARAR funcionan durante el giro.
@@ -451,7 +451,7 @@ Las referencias se guardan en `config.json` y se conservan al reiniciar. Vuelve 
 5. Ve subiendo **Velocidad Base** del perfil normal y reajusta Kp/Kd. Deja **Velocidad Máx** unos 40–60 puntos por encima de la base para que el PID tenga margen. Por debajo de unos **180** el carrito no vence la inercia.
 6. Cuando el perfil normal vaya bien, pulsa **PERFIL** hasta que diga **RÁPIDO** y ajusta su **Velocidad Base** y **Velocidad Máx** (grupo *Perfil rápido*). Kp, Ki y Kd son comunes, así que el PID tiene que funcionar en los dos; si el rápido oscila demasiado, busca un Kp/Kd que sirva para ambos o baja su velocidad.
    Si en el rápido el carrito se sale en las curvas, sube **Freno en curvas** (0 = desactivado; prueba 20 y sube de 10 en 10): en las rectas va a la velocidad rápida y en las curvas baja, sin pasar de la base del perfil normal.
-7. (Rama `bifurcaciones`) El botón BIFURCACIONES ya no existe: el carrito no gira en las intersecciones. El dashboard cuenta las bifurcaciones en Y detectadas.
+7. Si la pista tiene bifurcaciones en Y, deja el botón **DETECCIÓN DE BIFURCACIONES** en **ACTIVADA** (se guarda al momento) y ajusta la velocidad mínima `vMinima` según la batería.
 
 Los valores guardados quedan en `~/seguidor/config.json` y se conservan entre reinicios.
 
@@ -463,7 +463,7 @@ Los valores guardados quedan en `~/seguidor/config.json` y se conservan entre re
 2. **Esperar a la Pi**: en 30–60 s la Pi arranca, el servicio toma el control y el NeoPixel pasa a **rojo** (conectado, detenido).
 3. **Abrir el dashboard** en `http://seguidor.local/` y comprobar **Enlace ESP32: CONECTADO**. Si la Pi no encontró ninguna red conocida, conéctate a su red **`Seguidor-Config`** y abre `http://10.42.0.1/` (Parte 8).
 4. **Colocar el carrito** sobre la línea, con el sensor central encima.
-5. **Revisar** que **LECTURA DE COLORES** está como quieres para esta pista (con la lectura de colores desactivada, los colores no hacen nada y no hay que asignar acciones) y elegir el perfil con el botón **PERFIL** (NORMAL o RÁPIDO; el botón muestra la base y la máxima del perfil activo).
+5. **Revisar** que **DETECCIÓN DE BIFURCACIONES** y **LECTURA DE COLORES** están como quieres para esta pista (con la lectura de colores desactivada, los colores no hacen nada y no hay que asignar acciones) y elegir el perfil con el botón **PERFIL** (NORMAL o RÁPIDO; el botón muestra la base y la máxima del perfil activo).
 6. **CALIBRAR**: el NeoPixel se pone **azul**, el carrito da 3 vueltas sobre sí mismo. Espera a que la calibración diga **OK (lista para INICIAR)** (Parte 9.2).
 7. **INICIAR**: se abre el panel **Acción para cada color**, con un desplegable para ROJO, VERDE y AZUL. Elige en cada uno:
    - **Cambiar perfil normal/rápido**: alterna entre los dos perfiles de velocidad y sigue sin parar.
@@ -583,7 +583,8 @@ arduino-cli upload  --fqbn esp32:esp32:esp32s3 -p <COMx> ESP32_S3_Esclavo
 | `rapido` | sí / no | no | Perfil activo (no = normal, sí = rápido) |
 | `balance` | -100 a 100 | 0 | Trim izquierda/derecha |
 | `fPwm` | 100–40000 Hz | 500 | Frecuencia PWM de los motores |
-| `giros` | sí / no | no | Sin efecto en la rama `bifurcaciones` (los giros están apagados con `GIROS_ACTIVOS`) |
+| `giros` | sí / no | sí | Activa la detección y toma de las bifurcaciones en Y |
+| `vMinima` | 30–255 PWM | 90 | Velocidad al acercarse a una bifurcación Y tras ver su marca; depende de la batería |
 | `umbral` | 0–4095 | 2000 | Umbral manual de los sensores exteriores, usado solo mientras no hay calibración |
 | `bNeo` | 0–255 | 255 | Brillo del NeoPixel |
 | `bTCS` | 0–255 | 255 | Brillo del LED del TCS34725. Cambiarlo borra las referencias de color |

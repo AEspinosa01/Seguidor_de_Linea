@@ -1,0 +1,166 @@
+# Bifurcación en Y con marca: al ver la marca negra (sensor exterior) baja a la velocidad mínima, al
+# encontrar la Y toma la rama del lado de la marca (izquierda si no hubo marca) sin detenerse y luego
+# recupera la velocidad normal. Simulación sin hardware (sin ESP32 ni pyserial).
+import sys, types, os, tempfile, json
+sys.modules.setdefault("serial", types.ModuleType("serial"))
+sys.path.insert(0, sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+import cerebro as cb
+
+BASE = 150
+FONDO, MARCA = 500, 3500          # Lectura de los exteriores sobre el fondo / sobre la marca (umbral 2000)
+CENTRO, ENSANCHA, HUECO, UNA_RAMA = (0, 0, 1, 0, 0), (0, 1, 1, 1, 0), (0, 1, 0, 1, 0), (0, 0, 1, 0, 0)
+
+def nuevo(**params):
+    c = cb.Cerebro(os.path.join(tempfile.mkdtemp(), "config.json"))
+    c.esp32Detectado = True; c.ultimaTramaSensores = 0.0
+    c.umbralIzq, c.umbralDer = 2000, 2000
+    c.calibracionValida = True
+    args = {"activo": "1", "accionRojo": "PERFIL", "accionVerde": "PERFIL", "accionAzul": "PERFIL",
+            "vBase": str(BASE), "vMax": "220", "balance": "0", "rectoPerdida": "0"}
+    args.update(params)
+    assert c.actualizar(args) is None and c.robotActivo
+    return c
+
+def ver(c, patron, desde, hasta, extI=FONDO, extD=FONDO, paso=0.01):
+    t, m = desde, None
+    while t < hasta - 1e-9:
+        with c.lock: m = c.interpretarTrama("S,%d,%d,%d,%d,%d,%d,%d" % ((extI,) + patron + (extD,)), t)
+        t += paso
+    return m, hasta
+
+def hasta_la_y(c, t, extI=FONDO, extD=FONDO):
+    """Tronco + ensanchamiento + hueco de 80 ms. Devuelve (motores, t)."""
+    m, t = ver(c, CENTRO, t, t + 0.3)
+    m, t = ver(c, ENSANCHA, t, t + 0.05)
+    return ver(c, HUECO, t, t + 0.08)
+
+# --- Sin marca: velocidad normal ---
+c = nuevo()
+m, t = ver(c, CENTRO, 0.0, 1.0)
+assert m == (BASE, BASE) and not c.aproximando and c.estadoBifurcacion() == "SIGUIENDO LA LÍNEA"
+assert c.velocidadMinima == 90 and c.estado()["vMinima"] == 90
+print("SIN MARCA OK")
+
+# --- Marca derecha: baja a la velocidad mínima y sigue la línea ---
+c = nuevo()
+m, t = ver(c, CENTRO, 0.0, 0.5)
+m, t = ver(c, CENTRO, t, t + 0.05, extD=MARCA)
+assert c.aproximando and c.direccionProximoGiro == 1
+assert m == (90, 90), m                                   # velocidad mínima, siguiendo la línea (PID en 0)
+assert "APROXIMANDO" in c.estado()["bifEstado"] and "DERECHA" in c.estado()["bifEstado"]
+m, t = ver(c, CENTRO, t, t + 0.5)                         # ya pasó la marca: sigue lento hasta la Y
+assert c.aproximando and m == (90, 90)
+print("MARCA DERECHA OK")
+
+# --- Y con marca derecha: toma la derecha sin detenerse y luego recupera la velocidad ---
+m, t = hasta_la_y(c, t)
+assert c.ramaDireccion == 1 and c.conteoBifurcaciones == 1 and not c.aproximando
+assert m[0] > m[1] and min(m) > 0, m                      # gira a la derecha y avanza (no se detiene)
+assert "RAMA DERECHA" in c.estado()["bifEstado"] and "marca" in c.estado()["bifEstado"]
+m, t = ver(c, UNA_RAMA, t, t + 0.1)
+assert c.ramaDireccion == 1                               # aún no da por tomada la rama (0,25 s sin hueco)
+m, t = ver(c, UNA_RAMA, t, t + 0.3)
+assert c.ramaDireccion is None and m == (BASE, BASE) and c.direccionProximoGiro == -1, (c.ramaDireccion, m)
+assert c.estadoBifurcacion() == "SIGUIENDO LA LÍNEA" and c.robotActivo
+print("Y CON MARCA DERECHA OK")
+
+# --- Marca izquierda: toma la izquierda ---
+c = nuevo()
+m, t = ver(c, CENTRO, 0.0, 0.5)
+m, t = ver(c, CENTRO, t, t + 0.05, extI=MARCA)
+assert c.aproximando and c.direccionProximoGiro == -1 and m == (90, 90)
+m, t = hasta_la_y(c, t)
+assert c.ramaDireccion == -1 and m[0] < m[1] and min(m) > 0, m
+print("Y CON MARCA IZQUIERDA OK")
+
+# --- Y sin marca: izquierda por defecto, sin bajar la velocidad antes ---
+c = nuevo()
+m, t = ver(c, CENTRO, 0.0, 0.3)
+assert m == (BASE, BASE)
+m, t = hasta_la_y(c, 0.3)
+assert c.ramaDireccion == -1 and not c.ramaPorMarca and m[0] < m[1] and "por defecto" in c.estado()["bifEstado"]
+print("Y SIN MARCA OK")
+
+# --- La marca derecha después de una Y ya tomada no se arrastra a la siguiente ---
+c = nuevo()
+m, t = ver(c, CENTRO, 0.0, 0.3, extD=MARCA)
+m, t = hasta_la_y(c, t)
+m, t = ver(c, UNA_RAMA, t, t + 0.6)
+assert c.ramaDireccion is None and c.direccionProximoGiro == -1
+m, t = hasta_la_y(c, t)                                  # otra Y sin marca: izquierda
+assert c.ramaDireccion == -1 and c.conteoBifurcaciones == 2
+print("SIN ARRASTRAR LA MARCA OK")
+
+# --- Ruido de un instante o marca en los dos lados (línea que cruza): no cuenta ---
+c = nuevo()
+ver(c, CENTRO, 0.0, 0.5)
+m, t = ver(c, CENTRO, 0.5, 0.51, extD=MARCA)             # un solo fotograma
+m, t = ver(c, CENTRO, t, t + 0.3)
+assert not c.aproximando and m == (BASE, BASE)
+m, t = ver(c, CENTRO, t, t + 0.2, extI=MARCA, extD=MARCA)
+assert not c.aproximando and m == (BASE, BASE)
+print("RUIDO Y AMBIGÜEDAD OK")
+
+# --- Marca sin Y: pasados BIF_APROX_MAX se olvida y vuelve a la velocidad normal ---
+c = nuevo()
+ver(c, CENTRO, 0.0, 0.3)
+m, t = ver(c, CENTRO, 0.3, 0.4, extD=MARCA)
+assert c.aproximando
+m, t = ver(c, CENTRO, t, t + cb.BIF_APROX_MAX - 0.5, paso=0.05)
+assert c.aproximando and m == (90, 90)
+m, t = ver(c, CENTRO, t, t + 1.0, paso=0.05)
+assert not c.aproximando and m == (BASE, BASE) and c.direccionProximoGiro == -1
+print("MARCA SIN Y OK")
+
+# --- vMinima: nunca sube por encima de la velocidad del perfil; límites, persistencia y vacíos ---
+c = nuevo(vMinima="250")
+ver(c, CENTRO, 0.0, 0.3)
+m, t = ver(c, CENTRO, 0.3, 0.4, extD=MARCA)
+assert c.aproximando and m == (BASE, BASE), m           # 250 > 150: no acelera
+c = nuevo()
+c.actualizar({"vMinima": "1"}); assert c.velocidadMinima == 30
+c.actualizar({"vMinima": "999"}); assert c.velocidadMinima == 255
+c.actualizar({"vMinima": "75"}); assert cb.Cerebro(c.archivoConfig).velocidadMinima == 75
+error = c.actualizar({"vMinima": "", "kp": "9"})
+assert error and "vMinima" in error and c.velocidadMinima == 75
+print("VELOCIDAD MÍNIMA OK")
+
+# --- Botón: desactivada no detecta, no cuenta, no baja la velocidad ni gira; al activarla vuelve ---
+c = nuevo()
+c.actualizar({"giros": "0"})
+assert not c.girosHabilitados and c.estado()["bifEstado"] == "DETECCIÓN DESACTIVADA"
+m, t = ver(c, CENTRO, 0.0, 0.3)
+m, t = ver(c, CENTRO, t, t + 0.1, extD=MARCA)
+assert not c.aproximando and m == (BASE, BASE)
+m, t = hasta_la_y(c, t)
+assert c.conteoBifurcaciones == 0 and c.ramaDireccion is None
+c.actualizar({"giros": "1"})
+assert c.girosHabilitados
+m, t = hasta_la_y(c, t + 1.0)
+assert c.conteoBifurcaciones == 1 and c.ramaDireccion == -1
+c.actualizar({"giros": "0"})                             # al desactivar en plena rama, la suelta
+ver(c, UNA_RAMA, t, t + 0.05)
+assert c.ramaDireccion is None and not c.aproximando
+print("BOTÓN OK")
+
+# --- Con el carrito parado no se aproxima ni toma ramas, pero sí cuenta la Y ---
+c = nuevo(); c.actualizar({"activo": "0"})
+assert not c.robotActivo
+m, t = ver(c, CENTRO, 0.0, 0.3, extD=MARCA)
+assert not c.aproximando
+m, t = hasta_la_y(c, t)
+assert c.ramaDireccion is None and c.conteoBifurcaciones == 1
+print("PARADO OK")
+
+# --- ARRANCAR olvida cualquier aproximación anterior ---
+c = nuevo()
+ver(c, CENTRO, 0.0, 0.3, extD=MARCA)
+assert c.aproximando
+c.actualizar({"activo": "0"})
+c.calibracionValida = True
+c.actualizar({"activo": "1", "accionRojo": "PERFIL", "accionVerde": "PERFIL", "accionAzul": "PERFIL"})
+assert not c.aproximando and c.ramaDireccion is None and c.direccionProximoGiro == -1
+print("ARRANCAR OK")
+
+json.dumps(c.estado())
+print("Todas las pruebas de aproximación a la bifurcación Y pasaron")

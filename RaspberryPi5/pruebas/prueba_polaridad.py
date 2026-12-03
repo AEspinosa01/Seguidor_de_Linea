@@ -10,6 +10,8 @@ c.umbralIzq, c.umbralDer = 2000, 2000
 c.calibracionValida = True; c.actualizar({"activo": "1", "accionRojo": "DETENER", "accionVerde": "PERFIL", "accionAzul": "RETROCEDER"})
 with c.lock:
     c.interpretarTrama("S,500,0,0,1,0,0,500", 1.0);  assert c.direccionProximoGiro == -1   # fondo: no cambia
-    c.interpretarTrama("S,500,0,0,1,0,0,3500", 1.01); assert c.direccionProximoGiro == 1   # marca derecha (alta)
-    c.interpretarTrama("S,3500,0,0,1,0,0,500", 1.02); assert c.direccionProximoGiro == -1  # marca izquierda (alta)
+    c.interpretarTrama("S,500,0,0,1,0,0,3500", 1.01); assert c.direccionProximoGiro == -1  # la marca debe verse seguida...
+    c.interpretarTrama("S,500,0,0,1,0,0,3500", 1.03); assert c.direccionProximoGiro == 1   # ...y entonces: marca derecha (alta)
+    c.interpretarTrama("S,3500,0,0,1,0,0,500", 1.04); assert c.direccionProximoGiro == 1
+    c.interpretarTrama("S,3500,0,0,1,0,0,500", 1.06); assert c.direccionProximoGiro == -1  # marca izquierda (alta)
 print("Polaridad OK")

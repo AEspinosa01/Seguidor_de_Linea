@@ -284,11 +284,11 @@ Igual que antes:
 - Cada sensor exterior tiene su propio umbral (`umbralIzq`, `umbralDer`), que fija la calibración (sección 5.5). Antes de la primera calibración correcta los dos usan el umbral manual `umbralGiro`.
 - Hay **intersección** cuando los dos laterales digitales ven línea a la vez.
 
-**Estado actual (rama `bifurcaciones`).** Mientras se desarrolla la bifurcación en Y, el carrito **no gira** en las intersecciones: la constante `GIROS_ACTIVOS` está en `False`, así que la maniobra de la sección 5.4 existe pero no se dispara, y el botón BIFURCACIONES del dashboard se quitó (el parámetro `giros` sigue en la configuración pero no hace nada). Lo único que hay es el **detector de Y** de la sección 5.3b.
+**Estado actual (rama `linea-perdida-recto`).** La bifurcación en Y se toma así (sección 5.3c). El carrito **no usa** la maniobra de giro de las intersecciones (sección 5.4): `GIROS_ACTIVOS` está en `False`, así que `iniciarGiro` / `avanzarGiro` existen pero no se disparan. El botón **DETECCIÓN DE BIFURCACIONES** del dashboard (`giros` / `girosHabilitados`) activa o desactiva todo lo de la Y: detectar y contar, bajar la velocidad al ver la marca y tomar la rama. Desactivado, el carrito solo sigue la línea.
 
 ### 5.3b Detector de bifurcaciones en Y
 
-`detectarBifurcacionY()` corre en cada trama `S` (también con el carrito parado, pero no mientras calibra) y **no mueve los motores**: solo cuenta. Mira los 5 sensores digitales (1 = línea) y busca el momento en que una sola línea se parte en dos:
+`detectarBifurcacionY()` corre en cada trama `S` (también con el carrito parado, pero no mientras calibra, y solo con la detección activada) y por sí sola **no mueve los motores**: cuenta y avisa de que acaba de encontrar una Y (de eso se encarga la sección 5.3c). Mira los 5 sensores digitales (1 = línea) y busca el momento en que una sola línea se parte en dos:
 
 1. **Tronco:** el sensor central sobre la línea y como mucho 3 sensores activos. Se anota el instante del último tronco visto.
 2. **Hueco:** el sensor central **sin** línea, con línea a su izquierda (lateral o central izquierdo) **y** a su derecha (central derecho o lateral). Ejemplos: `1 1 0 1 1`, `0 1 0 1 0`, `1 0 0 0 1`. Una recta, una curva, una T o un cruce (todos los sensores a la vez) no lo producen.
@@ -298,6 +298,21 @@ Igual que antes:
 El contador (`conteoBifurcaciones`, en `/estado` como `bifurcaciones`, y el patrón de la última como `bifPatron`) se pone a cero en cada ARRANCAR, se conserva al PARAR y se puede poner a cero con el botón **PONER A CERO** del dashboard (`borrarBifurcaciones=1`). Como cuenta con el carrito parado, se puede **arrastrar a mano sobre la Y** y mirar el contador sin riesgo. Probado en simulación con `prueba_bifurcacion.py`.
 
 **Si en pista no cuenta o cuenta de más:** `BIF_CONFIRMACION` más baja si la Y pasa muy rápido y se pierde; más alta si cuenta de más por parpadeos. Si cuenta dos veces la misma Y, sube `BIF_REARME`. El patrón guardado de la última detección (`bifPatron`) dice qué vieron los sensores.
+
+### 5.3c Cómo toma el carrito la bifurcación en Y
+
+Antes de cada Y hay una **marca negra** en el suelo, a la izquierda o a la derecha, que ven los sensores exteriores (leen por encima de su umbral calibrado; la calibración de la sección 5.5 fija el umbral). La marca decide qué rama tomar:
+
+1. **Marca:** un sensor exterior por encima de su umbral durante `BIF_MARCA_CONFIRMACION` (20 ms). Si lo ven los dos a la vez (una línea que cruza) es ambiguo y se ignora. La marca fija `direccionProximoGiro` (izquierda `-1`, derecha `+1`).
+2. **Aproximación:** el carrito **baja a la velocidad mínima** (`vMinima`, PWM, 90 por defecto) sin dejar de seguir la línea con el PID. Nunca sube por encima de la velocidad del perfil. Si pasan `BIF_APROX_MAX` (6 s) sin encontrar la Y, olvida la marca y vuelve a la velocidad normal.
+3. **Y encontrada** (sección 5.3b): toma la rama del lado de la marca. Si no hubo marca, toma la de la **izquierda** (`BIF_DIRECCION_DEFECTO`). No se detiene ni gira en el sitio: durante la rama **ignora los sensores del lado contrario** (los dos de la izquierda para ir a la derecha y al revés), así que el mismo PID lo mete en la rama elegida. Sigue a velocidad mínima mientras gira.
+4. **Rama tomada:** cuando la otra rama lleva `BIF_RAMA_SALIDA` (0,25 s) fuera de la vista (o pasan `BIF_RAMA_MAX`, 2 s), recupera la velocidad normal y vuelve a "sin marca" (izquierda por defecto para la próxima Y).
+
+El dashboard muestra el *Estado*: `SIGUIENDO LA LÍNEA`, `APROXIMANDO A LA Y (marca DERECHA, vel. mínima)`, `TOMANDO LA RAMA DERECHA (marca)` o `DETECCIÓN DESACTIVADA`.
+
+**`vMinima` hay que ajustarlo con la batería:** con la batería cargada puede ir más alto; si el carrito se queda parado o pierde la línea al acercarse, súbelo; si llega a la Y demasiado rápido para girar, bájalo. Se cambia en el dashboard sin reiniciar. Durante la rama el PID usa las mismas ganancias que siempre: si gira poco o se pasa de la rama, el ajuste fino es `Kp` y `vMinima`.
+
+**Probar a mano:** pasa el carrito (parado) por la marca y la Y: el contador sube, pero no baja la velocidad ni toma ramas, porque eso solo ocurre en marcha.
 
 ### 5.4 Maniobra de giro (ahora no bloqueante)
 
@@ -540,7 +555,8 @@ Parámetros de `/actualizar` (los mismos que antes):
 | `borrarColores` (1) | Borra las referencias de color. Solo con el robot detenido | Sí |
 | `accionRojo`, `accionVerde`, `accionAzul` | Acción de cada color para la carrera que arranca: `PERFIL`, `DETENER` o `RETROCEDER`. Solo se leen junto con `activo=1` | No |
 | `calibrar` (1) | Inicia la calibración de los sensores exteriores (solo con enlace y el robot detenido) | No |
-| `giros` (0/1) | (Sin efecto en la rama `bifurcaciones`: `GIROS_ACTIVOS` está apagado) | Sí |
+| `giros` (0/1) | Activa o desactiva la detección y toma de bifurcaciones en Y (botón DETECCIÓN DE BIFURCACIONES; activada por defecto) | Sí |
+| `vMinima` | PWM al acercarse a una bifurcación Y tras ver la marca (30–255, 90 por defecto; sección 5.3c) | Sí |
 | `borrarBifurcaciones` (1) | Pone a cero el contador de bifurcaciones en Y | No |
 | `umbral` | Umbral manual de los sensores analógicos, usado solo mientras no hay calibración | Sí |
 | `kp`, `ki`, `kd` | Constantes del PID | Sí |
@@ -576,7 +592,8 @@ Valores por defecto (primer arranque o archivo borrado), los mismos que tenía l
 | `rapido` | false (perfil normal) |
 | `balance` | 0 |
 | `fPwm` | 500 Hz |
-| `giros` | false |
+| `giros` | true |
+| `vMinima` | 90 |
 | `umbral` | 2000 |
 | `bNeo` | 255 |
 | `bTCS` | 255 (antes 180) |

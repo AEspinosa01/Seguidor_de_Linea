@@ -140,7 +140,7 @@ assert error and "kp" in error
 assert (c.Kp, c.Kd, c.velocidadBase) == antes                        # no cambió nada, ni lo válido
 assert c.actualizar({"vBase": "abc"}) and c.velocidadBase == antes[2]
 assert c.actualizar({"perdidaLinea": ""}) and c.tiempoPerdidaLinea == 1000
-assert c.actualizar({"giros": ""}) and not c.girosHabilitados
+assert c.actualizar({"giros": ""}) and c.girosHabilitados   # vacío: se rechaza y sigue activada por defecto
 assert c.actualizar({"kp": "-1.5", "vBase": "120", "perdidaLinea": "800"}) is None
 assert c.Kp == -1.5 and c.velocidadBase == 120 and c.tiempoPerdidaLinea == 800
 assert c.actualizar({"kp": "2.5abc"}) is None and c.Kp == 2.5        # como Arduino: lee el número del principio

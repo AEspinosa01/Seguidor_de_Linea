@@ -11,7 +11,8 @@ Estado del proyecto al 02/12/2026 (versión Raspberry Pi 5 + ESP32-S3; el resto 
 | Pausa por color | ✅ Pasó de 5 s a 10 s, como pide el enunciado |
 | Giro de calibración | 🔧 Actualización 2: gira **3 vueltas de 360° en el sitio** (las vueltas se cuentan con el sensor central, sin depender del patinaje); velocidad, golpe de arranque, tiempo máximo, pasadas y número de vueltas (3 por defecto) ajustables desde el dashboard; probada en simulación, falta probarla en pista (sección 0b) |
 | Pérdida de línea en marcas de color (rama `linea-perdida-recto`) | 🔧 Al perder la línea yendo centrado sigue recto `rectoPerdida` ms (300) sin corregir, en vez de virar de golpe; probado en simulación (`prueba_recto.py`), falta probarlo en pista. Ajustar `rectoPerdida` según lo larga que sea la marca |
-| Bifurcación en Y (rama `bifurcaciones`) | ✅ Detector y contador en el dashboard: probados en simulación (`prueba_bifurcacion.py`) y confirmados en el carrito (02/12/2026, «funciona genial»). El carrito **no gira** en las intersecciones mientras se desarrolla (`GIROS_ACTIVOS = False`). Siguiente: decidir el lado con la memoria de los sensores exteriores y girar |
+| Bifurcación en Y: detector y contador | ✅ Confirmados en el carrito (02/12/2026, «funciona genial») |
+| Bifurcación en Y: marca, velocidad mínima y toma de rama | 🔧 Implementado y probado en simulación (`prueba_aproximacion.py`); falta probarlo en pista. Al ver la marca baja a `vMinima` (ajustar con la batería), en la Y toma la rama de la marca (izquierda por defecto) sin detenerse y recupera la velocidad. Botón DETECCIÓN DE BIFURCACIONES para activarlo. Vigilar: cuánto gira (el PID con los sensores del otro lado ignorados) y si `vMinima` basta para no pararse |
 | Sensores exteriores (polaridad) | ✅ Correctos tal como están: marca = lectura por **encima** del umbral. No tocar |
 | Wi-Fi: redes conocidas + hotspot | 🔧 Implementado y probado en simulación (`prueba_wifi.py`); falta probarlo en la Pi (sección 5) |
 | Conteo de segmentos rojo/verde/azul | 🔧 Implementado y probado en simulación (`conteoColores`, tarjeta en el dashboard); falta confirmar en pista que cuenta cada marca una sola vez |
@@ -186,6 +187,7 @@ python RaspberryPi5/pruebas/ejecutar_pruebas.py
 | `prueba_calib_ajustable.py` | Giro de calibración de 360°: parámetros, golpe de arranque, límites, persistencia, independencia del patinaje, tiempo máximo, pasadas y filtro de parpadeo |
 | `prueba_seguridad.py` | Parada por pérdida de línea (y que no cuente en giros, pausa y reversa), motivo de parada, guardado fuera del lock, rechazo de valores vacíos y telemetría del enlace |
 | `prueba_bifurcacion.py` | Detector de bifurcaciones en Y: rectas, curvas, cruces y parpadeos no cuentan; cada Y cuenta una vez; cuenta con el carrito parado; ARRANCAR y PONER A CERO reinician; no gira |
+| `prueba_aproximacion.py` | Marca negra → velocidad mínima → Y → rama del lado de la marca (izquierda por defecto) sin detenerse → velocidad normal; ruido, marca sin Y, `vMinima`, botón de activar/desactivar, carrito parado y ARRANCAR |
 | `prueba_recto.py` | Seguir recto al perder la línea yendo centrado: 300 ms sin corregir, luego el PID de siempre; si iba torcido corrige de inmediato; desactivable; contador, parámetro y parada por pérdida |
 
 En `RaspberryPi5/pruebas/analisis/` hay dos análisis que se ejecutan a mano y miden el comportamiento del clasificador ante el ruido:

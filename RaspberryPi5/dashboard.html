@@ -124,9 +124,10 @@
       <div class="conteo-box" style="border-color:#ce93d8;"><div class="conteo-nombre" style="color:#ce93d8;">BIFURCACIONES Y</div><div id="conteoBif" class="conteo-num">0</div></div>
     </div>
     <div class="calib-info">
+      Estado: <strong id="bifEstado">SIGUIENDO LA LÍNEA</strong><br>
       Sensores al detectar la última (izq · c.izq · centro · c.der · der): <strong id="bifPatron">-</strong>
     </div>
-    <p style="font-size:12px; color:#aaa; margin:8px 0 4px 0;">Cuenta una Y cuando una sola línea se parte en dos con un hueco en el sensor central. Funciona también con el carrito parado: arrástralo a mano sobre la Y. El carrito de momento no gira en las bifurcaciones.</p>
+    <p style="font-size:12px; color:#aaa; margin:8px 0 4px 0;">Al ver una marca negra a un lado (sensores exteriores) el carrito baja a la velocidad mínima hasta encontrar la Y y toma la rama de ese lado; sin marca toma la izquierda. Cuenta una Y cuando una sola línea se parte en dos con un hueco en el sensor central; también cuenta con el carrito parado (arrástralo a mano).</p>
     <button class="btn btn-cancelar" onclick="borrarBifurcaciones()">PONER A CERO</button>
   </div>
 
@@ -183,6 +184,7 @@
     <div style="background: #2a2a2a; padding: 10px; border-radius: 6px; margin-top: 10px;">
       <h4 style="margin: 0 0 10px 0; color: #29b6f6;">Configuración de Memoria</h4>
       <div class="input-group"><label>Umbral manual (solo sin calibrar):</label><input type="number" id="umbral" min="0" max="4095"></div>
+      <button id="btnGiros" class="btn btn-toggle" onclick="toggleGiros()">DETECCIÓN DE BIFURCACIONES: ACTIVADA</button>
     </div>
   </div>
 
@@ -212,6 +214,7 @@
     <div class="input-group"><label>Freno en curvas, perfil rápido (PWM por unidad de error, 0 = off):</label><input type="number" id="frenoCurva" min="0" max="100"></div>
     <div class="input-group"><label>Detener tras estos ms sin ver la línea (0 = off):</label><input type="number" id="perdidaLinea" min="0" max="5000"></div>
     <div class="input-group"><label>Seguir recto sin corregir al perder la línea yendo centrado (ms, 0 = off):</label><input type="number" id="rectoPerdida" min="0" max="2000"></div>
+    <div class="input-group"><label>Velocidad mínima al acercarse a una bifurcación Y (PWM, 30-255):</label><input type="number" id="vMinima" min="30" max="255"></div>
     <hr>
     <p class="perfil-titulo" style="color:#82b1ff;">Giro de calibración (360° en el sitio)</p>
     <div class="input-group"><label>Velocidad del giro (PWM, 100-255):</label><input type="number" id="calibVelocidad" min="100" max="255"></div>
@@ -257,6 +260,7 @@
     const COLOR_DE_SELECTOR = { accionRojo: 'ROJO', accionVerde: 'VERDE', accionAzul: 'AZUL' };
     let estadoActivo = false;
     let estadoColores = true;
+    let estadoGiros = true;
     let ultimoUptime = -1;
     let accionesActuales = {};
     let panelEnCarrera = false;
@@ -429,8 +433,18 @@
             badge.className = "status status-off";
           }
 
+          let btnG = document.getElementById('btnGiros');
+          estadoGiros = data.giros;
+          if (estadoGiros) {
+              btnG.innerText = "DETECCIÓN DE BIFURCACIONES: ACTIVADA";
+              btnG.style.background = "#00c853";
+          } else {
+              btnG.innerText = "DETECCIÓN DE BIFURCACIONES: DESACTIVADA";
+              btnG.style.background = "#ff9800";
+          }
           document.getElementById('conteoBif').innerText = data.bifurcaciones;
           document.getElementById('bifPatron').innerText = data.bifPatron;
+          document.getElementById('bifEstado').innerText = data.bifEstado;
 
           let btnP = document.getElementById('btnPerfil');
           estadoRapido = data.rapido;
@@ -464,6 +478,7 @@
             document.getElementById('frenoCurva').value = data.frenoCurva;
             document.getElementById('perdidaLinea').value = data.perdidaLinea;
             document.getElementById('rectoPerdida').value = data.rectoPerdida;
+            document.getElementById('vMinima').value = data.vMinima;
             document.getElementById('calibVelocidad').value = data.calibVelocidad;
             document.getElementById('calibKick').value = data.calibKick;
             document.getElementById('calibGiroMax').value = data.calibGiroMax;
@@ -611,6 +626,9 @@
       fetch('/actualizar?calibrar=1', { method: 'POST' }).then(() => actualizar());
     }
     
+    function toggleGiros() {
+      fetch(`/actualizar?giros=${!estadoGiros ? 1 : 0}`, { method: 'POST' }).then(() => actualizar());
+    }
     function borrarBifurcaciones() {
       fetch('/actualizar?borrarBifurcaciones=1', { method: 'POST' }).then(() => actualizar());
     }
@@ -634,13 +652,14 @@
       let frenoCurva = document.getElementById('frenoCurva').value;
       let perdidaLinea = document.getElementById('perdidaLinea').value;
       let rectoPerdida = document.getElementById('rectoPerdida').value;
+      let vMinima = document.getElementById('vMinima').value;
       let calibVelocidad = document.getElementById('calibVelocidad').value;
       let calibKick = document.getElementById('calibKick').value;
       let calibGiroMax = document.getElementById('calibGiroMax').value;
       let calibPasadas = document.getElementById('calibPasadas').value;
       let calibVueltas = document.getElementById('calibVueltas').value;
 
-      fetch(`/actualizar?kp=${kp}&ki=${ki}&kd=${kd}&vBase=${vBase}&vMax=${vMax}&vBaseRapida=${vBaseRapida}&vMaxRapida=${vMaxRapida}&balance=${balance}&fPwm=${fPwm}&umbral=${umbral}&bNeo=${bNeo}&bTCS=${bTCS}&margenColor=${margenColor}&confirmColor=${confirmColor}&intervaloColor=${intervaloColor}&frenoCurva=${frenoCurva}&perdidaLinea=${perdidaLinea}&rectoPerdida=${rectoPerdida}&calibVelocidad=${calibVelocidad}&calibKick=${calibKick}&calibGiroMax=${calibGiroMax}&calibPasadas=${calibPasadas}&calibVueltas=${calibVueltas}`, { method: 'POST' })
+      fetch(`/actualizar?kp=${kp}&ki=${ki}&kd=${kd}&vBase=${vBase}&vMax=${vMax}&vBaseRapida=${vBaseRapida}&vMaxRapida=${vMaxRapida}&balance=${balance}&fPwm=${fPwm}&umbral=${umbral}&bNeo=${bNeo}&bTCS=${bTCS}&margenColor=${margenColor}&confirmColor=${confirmColor}&intervaloColor=${intervaloColor}&frenoCurva=${frenoCurva}&perdidaLinea=${perdidaLinea}&rectoPerdida=${rectoPerdida}&vMinima=${vMinima}&calibVelocidad=${calibVelocidad}&calibKick=${calibKick}&calibGiroMax=${calibGiroMax}&calibPasadas=${calibPasadas}&calibVueltas=${calibVueltas}`, { method: 'POST' })
         .then(res => res.text().then(texto => alert(res.ok
           ? 'Parámetros guardados permanentemente en la Raspberry Pi (config.json)'
           : 'Rechazado: ' + texto)));

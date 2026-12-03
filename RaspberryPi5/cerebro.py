@@ -52,6 +52,18 @@ BIF_TRONCO_VENTANA = 0.5    # s: el hueco solo vale si se vio el tronco en este 
 BIF_CONFIRMACION   = 0.030  # s que el hueco debe durar seguido (filtra el parpadeo de un sensor)
 BIF_REARME         = 0.5    # s sin hueco para poder contar otra bifurcación (cuenta cada Y una vez)
 
+# --- CÓMO TOMA EL CARRITO UNA BIFURCACIÓN EN Y ---
+# Antes de cada Y hay una marca negra en el suelo, a la izquierda o a la derecha, que ven los sensores
+# exteriores (leen por ENCIMA del umbral). Al verla, el carrito baja a la velocidad mínima (vMinima) sin
+# dejar de seguir la línea, hasta que el detector encuentra la Y. Entonces toma la rama del lado de la
+# marca (o la de la izquierda si no hubo marca) sin detenerse: ignora los sensores del otro lado, así
+# el PID lo mete en la rama elegida, y cuando la otra rama sale de su vista recupera la velocidad normal.
+BIF_MARCA_CONFIRMACION = 0.020  # s que la marca debe verse seguida (filtra el ruido de un sensor)
+BIF_APROX_MAX          = 6.0    # s sin hallar la Y tras la marca: se olvida la marca y vuelve a la velocidad normal
+BIF_RAMA_SALIDA        = 0.25   # s sin ver la otra rama para dar por tomada la rama elegida
+BIF_RAMA_MAX           = 2.0    # s máximos tomando la rama (por seguridad)
+BIF_DIRECCION_DEFECTO  = -1     # Sin marca: la rama de la izquierda (-1 izquierda, +1 derecha)
+
 # Si de pronto ningún sensor digital ve la línea (p. ej. al cruzar una marca de color) y el carrito
 # venía casi centrado (|error| <= RECTO_ERROR_MAX), sigue RECTO sin corregir durante rectoPerdida ms
 # a ver si la recupera. Sin esto, el último error se mantiene y el carrito vira de golpe.
@@ -122,7 +134,7 @@ PARAMETROS_POR_DEFECTO = {
     "rapido": False,
     "balance": 0,
     "fPwm": 500,
-    "giros": False,
+    "giros": True,
     "umbral": 2000,
     "bNeo": 255,
     "bTCS": 255,
@@ -133,6 +145,7 @@ PARAMETROS_POR_DEFECTO = {
     "frenoCurva": 0,        # Perfil rápido: PWM que se resta a la base por cada unidad de |error|
     "perdidaLinea": 1000,   # ms sin ver la línea (ningún sensor digital) tras los que el carrito se detiene; 0 = off
     "rectoPerdida": 300,    # ms que sigue recto sin corregir al perder la línea yendo centrado; 0 = off
+    "vMinima": 90,          # PWM al acercarse a una bifurcación en Y tras ver la marca (30-255)
     "calibVelocidad": CALIB_VELOCIDAD,       # PWM del giro de calibración (100-255)
     "calibKick": CALIB_KICK_MS,              # ms de golpe de arranque (velocidad máxima del perfil rápido) al empezar a girar; 0 = off
     "calibGiroMax": CALIB_GIRO_MAX,          # ms máximos para completar todas las vueltas (2000-30000)
@@ -150,7 +163,7 @@ PARAMETROS_POR_DEFECTO = {
 # Parámetros de /actualizar que deben traer un número: un valor vacío o con letras se rechaza
 # entero en lugar de guardarse como 0 (un campo vacío del dashboard dejaría kp = 0 o vBase = 0)
 CLAVES_ENTERAS = ("umbral", "vBase", "vMax", "vBaseRapida", "vMaxRapida", "balance", "fPwm", "bNeo", "bTCS",
-                  "margenColor", "confirmColor", "intervaloColor", "frenoCurva", "perdidaLinea", "rectoPerdida",
+                  "margenColor", "confirmColor", "intervaloColor", "frenoCurva", "perdidaLinea", "rectoPerdida", "vMinima",
                   "calibVelocidad", "calibKick", "calibGiroMax", "calibPasadas", "calibVueltas",
                   "activo", "calibrar", "giros", "rapido", "colores", "borrarColores", "borrarBifurcaciones")
 CLAVES_REALES = ("kp", "ki", "kd")
@@ -243,9 +256,18 @@ class Cerebro:
         self.brilloLED_TCS = 1
 
         # --- VARIABLES DE GIRO Y MEMORIA ---
-        self.girosHabilitados = False
+        self.girosHabilitados = True     # Detección de bifurcaciones en Y activada (botón del dashboard)
         self.umbralGiro = 2000
         self.direccionProximoGiro = -1
+        self.velocidadMinima = 90        # PWM al acercarse a una bifurcación en Y (dashboard)
+        self.marcaLado = None            # Lado de la marca que se está viendo (-1 izq, +1 der) y desde cuándo
+        self.marcaDesde = None
+        self.aproximando = False         # Vio la marca y baja la velocidad hasta encontrar la Y
+        self.inicioAproximacion = 0.0
+        self.ramaDireccion = None        # Rama que está tomando (-1 izq, +1 der); None = ninguna
+        self.ramaPorMarca = False        # La rama elegida venía de una marca (False = por defecto)
+        self.inicioRama = 0.0
+        self.ramaSinHuecoDesde = None
 
         # --- CALIBRACIÓN DE LOS SENSORES EXTERIORES ---
         self.calibrando = False
@@ -287,6 +309,7 @@ class Cerebro:
         self.bifHuecoDesde = None       # Desde cuándo dura el hueco (solo si venía de un tronco)
         self.bifContada = False         # La Y actual ya se contó: hasta que el hueco desaparezca no cuenta otra
         self.bifSinHuecoDesde = None
+        self.bifHuecoVisto = False
 
         self.error = 0
         self.ultimoError = 0
@@ -388,6 +411,7 @@ class Cerebro:
         self.frenoCurva = constrain(leer("frenoCurva", int), 0, 100)
         self.tiempoPerdidaLinea = constrain(leer("perdidaLinea", int), 0, 5000)
         self.tiempoRectoPerdida = constrain(leer("rectoPerdida", int), 0, 2000)
+        self.velocidadMinima = constrain(leer("vMinima", int), 30, 255)
         self.calibVelocidad = constrain(leer("calibVelocidad", int), 100, 255)
         self.calibKickMs = constrain(leer("calibKick", int), 0, 300)
         self.calibGiroMaxMs = constrain(leer("calibGiroMax", int), 2000, 30000)
@@ -450,6 +474,7 @@ class Cerebro:
             "frenoCurva": self.frenoCurva,
             "perdidaLinea": self.tiempoPerdidaLinea,
             "rectoPerdida": self.tiempoRectoPerdida,
+            "vMinima": self.velocidadMinima,
             "calibVelocidad": self.calibVelocidad,
             "calibKick": self.calibKickMs,
             "calibGiroMax": self.calibGiroMaxMs,
@@ -702,11 +727,14 @@ class Cerebro:
         if self.calibrando:
             return self.avanzarCalibracion(extIzq, extDer, bool(irCentIzq or irCentro or irCentDer), ahora)
 
-        self.detectarBifurcacionY(ahora)
+        # El botón del dashboard (giros / girosHabilitados) activa o desactiva todo lo de la bifurcación Y:
+        # detectar y contar, bajar la velocidad con la marca y tomar la rama
+        yDetectada = self.detectarBifurcacionY(ahora) if self.girosHabilitados else False
 
         if not self.robotActivo:
             self.faseGiro = None
             self.inicioRecto = None
+            self.reiniciarAproximacion()
             return self.moverMotores(0, 0)
 
         # El tiempo sin línea solo cuenta siguiendo la línea: ni en giros ni en acciones por color
@@ -725,12 +753,12 @@ class Cerebro:
         if self.vigilarPerdidaLinea(irLatIzq + irCentIzq + irCentro + irCentDer + irLatDer, ahora):
             return self.moverMotores(0, 0)
 
-        # Sobre la marca, los sensores exteriores leen por ENCIMA del umbral
-        umbralIzq, umbralDer = self.umbralesExteriores()
-        if extIzq > umbralIzq:
-            self.direccionProximoGiro = -1
-        if extDer > umbralDer:
-            self.direccionProximoGiro = 1
+        # Marca de bifurcación (los exteriores leen por ENCIMA del umbral) y toma de la rama en la Y
+        if self.girosHabilitados:
+            self.procesarMarcaBifurcacion(extIzq, extDer, ahora)
+            self.gestionarBifurcacion(yDetectada, ahora)
+        elif self.aproximando or self.ramaDireccion is not None:
+            self.reiniciarAproximacion()
 
         interseccionDetectada = irLatIzq == 1 and irLatDer == 1
 
@@ -744,12 +772,20 @@ class Cerebro:
             self.correccionPID = 0
             self.error = 0
         else:
-            self.calcularCorreccionPID(irLatIzq, irCentIzq, irCentro, irCentDer, irLatDer)
+            # Tomando una rama de la Y: se ignoran los sensores del lado contrario para que el PID la siga
+            latI, cI, cD, latD = irLatIzq, irCentIzq, irCentDer, irLatDer
+            if self.ramaDireccion == 1:
+                latI = cI = 0
+            elif self.ramaDireccion == -1:
+                cD = latD = 0
+            self.calcularCorreccionPID(latI, cI, irCentro, cD, latD)
 
         velocidadBase, _ = self.velocidadesPerfil()
         if self.perfilActivoRapido() and self.frenoCurva > 0:
             # Recta rápida, curva más lenta: no baja de la velocidad base del perfil normal
             velocidadBase = max(velocidadBase - self.frenoCurva * abs(self.error), min(self.velocidadBase, velocidadBase))
+        if self.aproximando or self.ramaDireccion is not None:
+            velocidadBase = min(velocidadBase, self.velocidadMinima)   # Cerca de la Y: velocidad mínima
         baseIzq = velocidadBase + self.balanceMotores
         baseDer = velocidadBase - self.balanceMotores
 
@@ -765,6 +801,7 @@ class Cerebro:
         latIzq, cIzq, centro, cDer, latDer = self.lecturasIR[1:6]
         activos = latIzq + cIzq + centro + cDer + latDer
         hueco = centro == 0 and (latIzq or cIzq) and (cDer or latDer)
+        self.bifHuecoVisto = bool(hueco)
 
         if centro == 1 and activos <= 3:
             self.bifTroncoVisto = ahora      # Una sola línea bajo el eje: el tronco de la Y
@@ -777,20 +814,83 @@ class Cerebro:
                 elif ahora - self.bifSinHuecoDesde >= BIF_REARME:
                     self.bifContada = False
                     self.bifSinHuecoDesde = None
-            return
+            return False
 
         self.bifSinHuecoDesde = None
         if self.bifContada:
-            return
+            return False
         if self.bifHuecoDesde is None:
             if self.bifTroncoVisto is None or ahora - self.bifTroncoVisto > BIF_TRONCO_VENTANA:
-                return                       # Hueco sin tronco antes: no es una Y
+                return False                 # Hueco sin tronco antes: no es una Y
             self.bifHuecoDesde = ahora
         if ahora - self.bifHuecoDesde >= BIF_CONFIRMACION:
             self.conteoBifurcaciones += 1
             self.bifContada = True
             self.bifUltimoPatron = " ".join(str(int(s)) for s in (latIzq, cIzq, centro, cDer, latDer))
             print(f"-> Bifurcación Y detectada (n.º {self.conteoBifurcaciones}, sensores {self.bifUltimoPatron})")
+            return True
+        return False
+
+    def reiniciarAproximacion(self):
+        """Olvida la marca y la rama en curso (al parar, al arrancar o al expirar la aproximación)."""
+        self.marcaLado = None
+        self.marcaDesde = None
+        self.aproximando = False
+        self.ramaDireccion = None
+        self.ramaPorMarca = False
+        self.ramaSinHuecoDesde = None
+        self.direccionProximoGiro = BIF_DIRECCION_DEFECTO
+
+    def procesarMarcaBifurcacion(self, extIzq, extDer, ahora):
+        """Marca negra previa a la Y: un sensor exterior por encima de su umbral, seguido
+        BIF_MARCA_CONFIRMACION s. Fija el lado de la próxima rama y empieza la aproximación lenta.
+        Si ven marca los dos a la vez (una línea que cruza) es ambiguo y se ignora."""
+        umbralIzq, umbralDer = self.umbralesExteriores()
+        izq, der = extIzq > umbralIzq, extDer > umbralDer
+        lado = -1 if (izq and not der) else (1 if (der and not izq) else 0)
+        if lado == 0:
+            self.marcaLado = None
+            self.marcaDesde = None
+            return
+        if self.marcaLado != lado:
+            self.marcaLado = lado
+            self.marcaDesde = ahora
+        elif ahora - self.marcaDesde >= BIF_MARCA_CONFIRMACION and self.ramaDireccion is None:
+            self.direccionProximoGiro = lado
+            self.aproximando = True
+            self.inicioAproximacion = ahora      # Mientras siga sobre la marca el plazo se renueva
+
+    def gestionarBifurcacion(self, yDetectada, ahora):
+        """Aproximación (velocidad mínima) -> Y detectada -> toma de la rama -> vuelta a la velocidad normal."""
+        if self.aproximando and ahora - self.inicioAproximacion > BIF_APROX_MAX:
+            print("! Marca de bifurcación sin Y: se olvida y vuelve a la velocidad normal.")
+            self.reiniciarAproximacion()
+        if yDetectada and self.ramaDireccion is None:
+            self.ramaDireccion = self.direccionProximoGiro
+            self.ramaPorMarca = self.aproximando
+            self.aproximando = False
+            self.inicioRama = ahora
+            self.ramaSinHuecoDesde = None
+            lado = "derecha" if self.ramaDireccion == 1 else "izquierda"
+            print(f"-> Y: toma la rama de la {lado} ({'por la marca' if self.ramaPorMarca else 'por defecto, sin marca'})")
+        if self.ramaDireccion is not None:
+            if self.bifHuecoVisto:
+                self.ramaSinHuecoDesde = None
+            elif self.ramaSinHuecoDesde is None:
+                self.ramaSinHuecoDesde = ahora
+            terminada = (self.ramaSinHuecoDesde is not None and ahora - self.ramaSinHuecoDesde >= BIF_RAMA_SALIDA)
+            if terminada or ahora - self.inicioRama >= BIF_RAMA_MAX:
+                self.reiniciarAproximacion()     # Rama tomada: velocidad normal y de nuevo sin marca (izquierda por defecto)
+
+    def estadoBifurcacion(self):
+        lado = {-1: "IZQUIERDA", 1: "DERECHA"}
+        if not self.girosHabilitados:
+            return "DETECCIÓN DESACTIVADA"
+        if self.ramaDireccion is not None:
+            return f"TOMANDO LA RAMA {lado[self.ramaDireccion]} ({'marca' if self.ramaPorMarca else 'por defecto'})"
+        if self.aproximando:
+            return f"APROXIMANDO A LA Y (marca {lado[self.direccionProximoGiro]}, vel. mínima)"
+        return "SIGUIENDO LA LÍNEA"
 
     def reiniciarBifurcaciones(self):
         self.conteoBifurcaciones = 0
@@ -1178,6 +1278,8 @@ class Cerebro:
                 "frenoCurva": self.frenoCurva,
                 "perdidaLinea": self.tiempoPerdidaLinea,
                 "rectoPerdida": self.tiempoRectoPerdida,
+                "vMinima": self.velocidadMinima,
+                "bifEstado": self.estadoBifurcacion(),
                 "rectosSinLinea": self.rectosSinLinea,
                 "calibVelocidad": self.calibVelocidad,
                 "calibKick": self.calibKickMs,
@@ -1242,6 +1344,7 @@ class Cerebro:
                         self.reiniciarAccionesColor()
                         self.conteoColores = {color: 0 for color in COLORES_ACCION}
                         self.reiniciarBifurcaciones()
+                        self.reiniciarAproximacion()
                         self.ultimaAccion = "NINGUNA"
                         self.motivoParada = "NINGUNO"
                         self.inicioPerdidaLinea = None
@@ -1336,6 +1439,9 @@ class Cerebro:
                 huboCambioParametros = True
             if "rectoPerdida" in args:
                 self.tiempoRectoPerdida = constrain(aEntero(args["rectoPerdida"]), 0, 2000)
+                huboCambioParametros = True
+            if "vMinima" in args:
+                self.velocidadMinima = constrain(aEntero(args["vMinima"]), 30, 255)
                 huboCambioParametros = True
             if "calibVelocidad" in args:
                 self.calibVelocidad = constrain(aEntero(args["calibVelocidad"]), 100, 255)
