@@ -263,7 +263,7 @@ Hay dos perfiles, cada uno con su velocidad base y su velocidad máxima:
 
 El botón **PERFIL** del dashboard elige el activo (`perfilRapido`, clave `rapido`). La elección se guarda en `config.json` y se aplica al instante, incluso con el carrito en marcha. `velocidadesPerfil()` devuelve la pareja activa, y la usan el PID, `moverMotores()` y la maniobra de giro en las bifurcaciones. Kp, Ki, Kd y el balance son comunes a los dos perfiles.
 
-El giro de calibración (sección 5.5) **no** depende del perfil: usa siempre `calibVelocidad`.
+El giro de calibración (sección 5.5) no usa el perfil activo: gira siempre a la velocidad base del **perfil rápido** (`velocidadBaseRapida`, 200 por defecto) y el golpe de arranque usa su velocidad máxima (`velocidadMaxRapida`). Si el motor derecho se pega a esa velocidad, súbela en *Perfil rápido* del dashboard.
 
 ### 5.3 Bifurcaciones con memoria
 
@@ -294,7 +294,7 @@ Los sensores exteriores son analógicos y su lectura cambia con la pista, la luz
 
 **Cómo se hace.** Con el carrito detenido y **sobre la línea**, `iniciarCalibracion()` arranca una máquina de estados no bloqueante (como el giro) que avanza una vez por trama `S`. El carrito da **`calibVueltas` vueltas completas de 360° (3 por defecto) sobre sí mismo, siempre hacia la izquierda** (motor derecho adelante, izquierdo atrás), así los dos sensores exteriores cruzan la línea sí o sí varias veces:
 
-1. Gira a `calibVelocidad` (PWM). Si `calibKick` > 0, los primeros `calibKick` ms van a PWM 255 (golpe de arranque para vencer la inercia) y después a `calibVelocidad`.
+1. Gira a la velocidad base del perfil rápido (`velocidadBaseRapida`), con el motor izquierdo hacia atrás y el derecho hacia delante. Si `calibKick` > 0, los primeros `calibKick` ms van a `velocidadMaxRapida` (golpe de arranque para vencer la inercia) y después a la base.
 2. En cada trama se guardan el mínimo y el máximo de cada sensor exterior.
 3. **Cómo sabe que ya dio la vuelta (sin giroscopio).** Con el sensor central: empieza sobre la línea y cada vez que la vuelve a ver (cualquiera de los tres sensores centrales) después de perderla cuenta una **pasada**. Con línea delante y detrás del carrito hay 2 pasadas por vuelta: a los 180° (la ve por detrás) y a los 360° (otra vez delante). Al contar `calibVueltas × calibPasadas` pasadas (6 por defecto) se detiene, justo cuando el sensor central toca el borde de la línea. Una pérdida de menos de `CALIB_REBOTE` (30 ms) es parpadeo del sensor y no cuenta. Como se cuenta con el sensor y no con el reloj, **no depende de cuánto patinen las ruedas**: si patina, tarda más pero da la vuelta.
 4. Al terminar las vueltas se evalúa la muestra:
@@ -311,8 +311,7 @@ Parámetros del dashboard (*Giro de calibración*, se guardan en `config.json`):
 
 | Parámetro | Rango | Por defecto | Significado |
 |---|---|---|---|
-| `calibVelocidad` | 100–255 | 180 | PWM de las ruedas al girar. 180 es el mínimo para vencer la inercia del carrito. No lo limita la `velocidadMax` del perfil, solo el ±255 del ESP32 |
-| `calibKick` | 0–300 ms | 0 (off) | Golpe de arranque a PWM 255 al empezar a girar, luego `calibVelocidad` |
+| `calibKick` | 0–300 ms | 0 (off) | Golpe de arranque a `velocidadMaxRapida` al empezar a girar, luego la base del perfil rápido |
 | `calibGiroMax` | 2000–30000 ms | 12000 | Tiempo máximo para completar todas las vueltas; si se pasa, la calibración falla |
 | `calibVueltas` | 1–5 | 3 | Vueltas completas de 360° del giro de calibración |
 | `calibPasadas` | 1–2 | 2 | Pasadas por la línea que dan una vuelta completa: **2** si hay línea delante y detrás del carrito, **1** si la línea solo sigue hacia delante (inicio de pista) |
@@ -326,14 +325,14 @@ Constantes, al principio de `cerebro.py`:
 | `CALIB_CONTRASTE_MIN` | 600 | Diferencia mínima máximo − mínimo de cada sensor (cuentas del ADC) |
 | `CALIB_REBOTE` | 0,030 s | Tiempo sin ver la línea para que volver a verla cuente como una pasada |
 
-(`CALIB_VELOCIDAD`, `CALIB_GIRO_MAX` y `CALIB_PASADAS` son solo los valores por defecto de los parámetros del dashboard.)
+(`CALIB_GIRO_MAX`, `CALIB_PASADAS` y `CALIB_VUELTAS` son solo los valores por defecto de los parámetros del dashboard.)
 
 **Cómo ajustar el giro en pista.** El dashboard muestra, en el recuadro de calibración, *Último giro de calibración*: lo que tardó la vuelta y el contraste de cada sensor. Con eso:
 - **Da la vuelta, termina en OK y queda casi donde empezó**: no toques nada.
-- **Patina y tarda mucho** (más de 9–10 s para las 3 vueltas): prueba `calibKick` 80–100 ms con `calibVelocidad` más baja (140–160), para que arranque fuerte y luego no patine. Sube `calibGiroMax` si se corta por tiempo.
+- **Patina y tarda mucho** (más de 9–10 s para las 3 vueltas): prueba `calibKick` 80–100 ms con una base del perfil rápido más baja, para que arranque fuerte y luego no patine. Sube `calibGiroMax` si se corta por tiempo.
 - **FALLÓ por poco contraste**: la vuelta se completó pero algún sensor exterior no vio diferencia entre la línea y el fondo. Revisa la altura y la sensibilidad de esos sensores.
-- **FALLÓ: no completó las vueltas**: el mensaje dice cuántas pasadas contó. `0 de 6` suele ser que el carrito no está sobre la línea o gira muy poco (sube `calibVelocidad`); `3 de 6` (la mitad), que solo hay línea delante (pon `calibPasadas` en 1).
-- **Se sale de la línea o termina girado**: baja `calibVelocidad`; si termina girado unos grados, es la inercia: prueba una velocidad menor.
+- **FALLÓ: no completó las vueltas**: el mensaje dice cuántas pasadas contó. `0 de 6` suele ser que el carrito no está sobre la línea o gira muy poco (sube la velocidad base del perfil rápido); `3 de 6` (la mitad), que solo hay línea delante (pon `calibPasadas` en 1).
+- **Se sale de la línea o termina girado**: baja la velocidad base del perfil rápido; si termina girado unos grados, es la inercia: prueba una velocidad menor.
 Los cambios del dashboard valen al momento, sin reiniciar el servicio.
 
 Los umbrales calibrados no se guardan en `config.json`: tras reiniciar la Pi hay que calibrar de nuevo, como antes de cualquier intento.
@@ -508,7 +507,7 @@ Parámetros de `/actualizar` (los mismos que antes):
 | `intervaloColor` | Milisegundos entre lecturas del sensor de color (20–500); se envía al ESP32 con `I,<ms>` | Sí |
 | `frenoCurva` | Perfil rápido: PWM que se resta a la base por cada unidad de \|error\| (0–100; 0 = desactivado). No baja de la base del perfil normal | Sí |
 | `perdidaLinea` | Milisegundos sin ver la línea tras los que el carrito se detiene (0–5000; 0 = desactivado, sección 5.0) | Sí |
-| `calibVelocidad`, `calibKick`, `calibGiroMax`, `calibPasadas`, `calibVueltas` | Giro de calibración: PWM (100–255), ms de golpe de arranque a PWM 255 (0–300; 0 = off), tiempo máximo (2000–30000 ms), pasadas por la línea por vuelta (1–2) y número de vueltas (1–5). Sección 5.5 | Sí |
+| `calibKick`, `calibGiroMax`, `calibPasadas`, `calibVueltas` | Giro de calibración (la velocidad es la base del perfil rápido): ms de golpe de arranque a PWM 255 (0–300; 0 = off), tiempo máximo (2000–30000 ms), pasadas por la línea por vuelta (1–2) y número de vueltas (1–5). Sección 5.5 | Sí |
 | `guardarColor` | Guarda la lectura actual (promedio de 0,5 s) como referencia: `FONDO`, `LINEA`, `ROJO`, `VERDE` o `AZUL`. Solo con el robot detenido | Sí |
 | `borrarColores` (1) | Borra las referencias de color. Solo con el robot detenido | Sí |
 | `accionRojo`, `accionVerde`, `accionAzul` | Acción de cada color para la carrera que arranca: `PERFIL`, `DETENER` o `RETROCEDER`. Solo se leen junto con `activo=1` | No |
@@ -526,7 +525,7 @@ Parámetros de `/actualizar` (los mismos que antes):
 
 Los valores fuera de rango se recortan igual que antes: `umbral` 0–4095, `vBase`, `vMax`, `vBaseRapida` y `vMaxRapida` 0–255, `balance` -100 a 100, `fPwm` 100–40000 Hz y los brillos 0–255. Kp, Ki y Kd no tienen límite. Un valor **vacío o sin número al principio se rechaza entero** (respuesta `409` con los parámetros afectados, sin aplicar ni guardar nada); antes valía 0 y un campo vacío del dashboard dejaba `kp` o `vBase` en 0 guardado. Un texto que empieza con un número se lee como hacía `toInt()` / `toFloat()` (`2.5abc` vale 2,5).
 
-`/estado` devuelve los mismos campos que antes más `enlace`, `girando`, `tcs`, `tramasMalasPi`, `tramasMalasESP` y `uptimePi`, y los de la calibración: `calibrando`, `calibrado` (hay una calibración correcta sin usar), `resultadoCalib`, `calib` (`minIzq`, `maxIzq`, `minDer`, `maxDer`), `umbralIzq` y `umbralDer` (umbrales en uso); y los de las acciones por color: `acciones` (acción de cada color en la carrera), `accionEnCurso` (`DETENER`, `RETROCEDER` o `null`), `ultimaAccion` y `perfilActivoRapido` (perfil en uso, incluido el cambio por color); y `coloresRef` (referencias guardadas), `clasificacionPorReferencias`, `colores`, `margenColor`, `confirmColor`, `colorMasParecido` y `desvioColor` (desvío en % de la última lectura respecto a ese color). `perdidaLinea`, `motivoParada` y `enlaceStats` se describen en las secciones 5.0 y 4.3; `calibVelocidad`, `calibKick`, `calibGiroMax`, `calibPasadas` y `calibDetalle` (resumen del último giro de calibración) en la 5.5. `uptime` y `causaRst` son los del ESP32. El campo `wifi` se describe en la sección 14.5.
+`/estado` devuelve los mismos campos que antes más `enlace`, `girando`, `tcs`, `tramasMalasPi`, `tramasMalasESP` y `uptimePi`, y los de la calibración: `calibrando`, `calibrado` (hay una calibración correcta sin usar), `resultadoCalib`, `calib` (`minIzq`, `maxIzq`, `minDer`, `maxDer`), `umbralIzq` y `umbralDer` (umbrales en uso); y los de las acciones por color: `acciones` (acción de cada color en la carrera), `accionEnCurso` (`DETENER`, `RETROCEDER` o `null`), `ultimaAccion` y `perfilActivoRapido` (perfil en uso, incluido el cambio por color); y `coloresRef` (referencias guardadas), `clasificacionPorReferencias`, `colores`, `margenColor`, `confirmColor`, `colorMasParecido` y `desvioColor` (desvío en % de la última lectura respecto a ese color). `perdidaLinea`, `motivoParada` y `enlaceStats` se describen en las secciones 5.0 y 4.3; `calibKick`, `calibGiroMax`, `calibPasadas`, `calibVueltas` y `calibDetalle` (resumen del último giro de calibración) en la 5.5. `uptime` y `causaRst` son los del ESP32. El campo `wifi` se describe en la sección 14.5.
 
 ---
 
@@ -559,7 +558,6 @@ Valores por defecto (primer arranque o archivo borrado), los mismos que tenía l
 | `intervaloColor` | 100 (ms) |
 | `frenoCurva` | 0 (desactivado) |
 | `perdidaLinea` | 1000 (ms; 0 = desactivado) |
-| `calibVelocidad` | 180 |
 | `calibKick` | 0 (ms; desactivado) |
 | `calibGiroMax` | 12000 (ms) |
 | `calibPasadas` | 2 |

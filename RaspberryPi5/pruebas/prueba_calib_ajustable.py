@@ -38,39 +38,43 @@ def simular(c, ganancia=1.0, solo_delante=False, dur=40.0):
 
 # --- Valores por defecto ---
 c = nuevo()
-assert (c.calibVelocidad, c.calibKickMs, c.calibGiroMaxMs, c.calibPasadas, c.calibVueltas) == (180, 0, 12000, 2, 3)
+assert (c.calibKickMs, c.calibGiroMaxMs, c.calibPasadas, c.calibVueltas) == (0, 12000, 2, 3)
 e = c.estado()
-assert (e["calibVelocidad"], e["calibKick"], e["calibGiroMax"], e["calibPasadas"], e["calibVueltas"]) == (180, 0, 12000, 2, 3)
+assert (e["calibKick"], e["calibGiroMax"], e["calibPasadas"], e["calibVueltas"]) == (0, 12000, 2, 3) and "calibVelocidad" not in e
 assert e["calibDetalle"] == "" and "calibTramo" not in e
 iniciar(c)
-assert trama(c, 0.0) == (-180, 180)      # siempre a la izquierda
-assert trama(c, 0.5) == (-180, 180)
+assert trama(c, 0.0) == (-200, 200)      # siempre a la izquierda, a la base del perfil rápido (200 por defecto)
+assert trama(c, 0.5) == (-200, 200)
 print("POR DEFECTO OK")
 
-# --- Velocidad de giro ---
-c = nuevo(); c.actualizar({"calibVelocidad": "220"})
+# --- Velocidad de giro: la base del perfil rápido, aunque el perfil activo sea otro ---
+c = nuevo(); c.actualizar({"vBaseRapida": "220", "vMaxRapida": "255", "vBase": "90", "vMax": "100", "rapido": "0"})
+assert not c.perfilRapido
 iniciar(c)
 assert trama(c, 0.0) == (-220, 220) and trama(c, 0.5) == (-220, 220)
+c = nuevo(); c.actualizar({"vBaseRapida": "240"})
+iniciar(c)
+assert trama(c, 0.5) == (-240, 240)
 print("VELOCIDAD OK")
 
 # --- Golpe de arranque: PWM máximo al empezar, luego la velocidad de giro ---
 c = nuevo(); c.actualizar({"calibKick": "100"})
 iniciar(c)
 assert trama(c, 0.0) == (-255, 255) and trama(c, 0.05) == (-255, 255)
-assert trama(c, 0.15) == (-180, 180) and trama(c, 0.9) == (-180, 180)
+assert trama(c, 0.15) == (-200, 200) and trama(c, 0.9) == (-200, 200)
 print("GOLPE DE ARRANQUE OK")
 
 # --- Límites y persistencia ---
 c = nuevo()
-c.actualizar({"calibVelocidad": "10", "calibKick": "999", "calibGiroMax": "100", "calibPasadas": "0", "calibVueltas": "0"})
-assert (c.calibVelocidad, c.calibKickMs, c.calibGiroMaxMs, c.calibPasadas, c.calibVueltas) == (100, 300, 2000, 1, 1)
-c.actualizar({"calibVelocidad": "900", "calibKick": "-4", "calibGiroMax": "99999", "calibPasadas": "9", "calibVueltas": "9"})
-assert (c.calibVelocidad, c.calibKickMs, c.calibGiroMaxMs, c.calibPasadas, c.calibVueltas) == (255, 0, 30000, 2, 5)
-c.actualizar({"calibVelocidad": "200", "calibKick": "60", "calibGiroMax": "4000", "calibPasadas": "1", "calibVueltas": "2"})
+c.actualizar({"calibKick": "999", "calibGiroMax": "100", "calibPasadas": "0", "calibVueltas": "0"})
+assert (c.calibKickMs, c.calibGiroMaxMs, c.calibPasadas, c.calibVueltas) == (300, 2000, 1, 1)
+c.actualizar({"calibKick": "-4", "calibGiroMax": "99999", "calibPasadas": "9", "calibVueltas": "9"})
+assert (c.calibKickMs, c.calibGiroMaxMs, c.calibPasadas, c.calibVueltas) == (0, 30000, 2, 5)
+c.actualizar({"calibKick": "60", "calibGiroMax": "4000", "calibPasadas": "1", "calibVueltas": "2"})
 d = cb.Cerebro(c.archivoConfig)
-assert (d.calibVelocidad, d.calibKickMs, d.calibGiroMaxMs, d.calibPasadas, d.calibVueltas) == (200, 60, 4000, 1, 2)
-error = c.actualizar({"calibGiroMax": "", "calibVelocidad": "150"})
-assert error and "calibGiroMax" in error and c.calibVelocidad == 200   # vacío: se rechaza entero
+assert (d.calibKickMs, d.calibGiroMaxMs, d.calibPasadas, d.calibVueltas) == (60, 4000, 1, 2)
+error = c.actualizar({"calibGiroMax": "", "calibKick": "10"})
+assert error and "calibGiroMax" in error and c.calibKickMs == 60   # vacío: se rechaza entero
 print("PARÁMETROS OK")
 
 # --- Da las 3 vueltas aunque patine: las vueltas se cuentan con el sensor, no con el reloj ---
@@ -127,7 +131,7 @@ trama(c, 0.35, centro=0)
 assert trama(c, 0.60, centro=1) == (0, 0) and c.calibContadas == 2 and not c.calibrando   # segunda pasada: vuelta completa
 # Cualquiera de los tres sensores centrales cuenta como "ver la línea"
 c = nuevo(); iniciar(c)
-assert trama(c, 0.0, centro=0, cizq=1) == (-180, 180) and c.calibrando       # empieza con el central izquierdo en la línea
+assert trama(c, 0.0, centro=0, cizq=1) == (-200, 200) and c.calibrando       # empieza con el central izquierdo en la línea
 trama(c, 0.1, centro=0, cizq=0)
 trama(c, 0.4, centro=0, cder=1); assert c.calibContadas == 1
 print("PARPADEO Y SENSORES CENTRALES OK")

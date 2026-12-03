@@ -1,4 +1,4 @@
-# Perfiles de velocidad normal y rápido, y giro de calibración a CALIB_VELOCIDAD sin recorte.
+# Perfiles de velocidad normal y rápido, y giro de calibración a la velocidad base del perfil rápido, sin recorte.
 # Simulación sin hardware: no necesita el ESP32 ni pyserial.
 import sys, types, os, tempfile, json
 sys.modules.setdefault("serial", types.ModuleType("serial"))
@@ -11,11 +11,11 @@ json.dump({"vBase": 150, "vMax": 190}, open(ruta, "w"))
 c = cb.Cerebro(ruta); c.esp32Detectado = True; c.ultimaTramaSensores = 0.0
 assert (c.velocidadBase, c.velocidadMax, c.velocidadBaseRapida, c.velocidadMaxRapida, c.perfilRapido) == (150, 190, 200, 255, False)
 
-# Calibración a 180 aunque vMax del perfil sea menor
+# Calibración a la base del perfil rápido (200) aunque el perfil activo sea el normal y su vMax sea menor
 c.velocidadMax = 100
 c.actualizar({"calibrar": "1"}); c.inicioCalibracion = 0.0
 with c.lock: m = c.interpretarTrama("S,3000,0,0,1,0,0,3000", 0.05)
-assert m == (-180, 180), m
+assert m == (-200, 200), m
 c.actualizar({"activo": "0"}); c.velocidadMax = 190
 
 def correr(c):
