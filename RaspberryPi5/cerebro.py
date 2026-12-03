@@ -49,8 +49,10 @@ GIROS_ACTIVOS = False
 # sin línea con línea a su izquierda Y a su derecha (p. ej. 1 1 0 1 1, 0 1 0 1 0 o 1 0 0 0 1).
 # Ni una recta, ni una curva, ni un cruce o una T (todos los sensores a la vez) producen ese hueco.
 BIF_TRONCO_VENTANA = 0.5    # s: el hueco solo vale si se vio el tronco en este tiempo antes
-BIF_CONFIRMACION   = 0.030  # s que el hueco debe durar seguido (filtra el parpadeo de un sensor)
-BIF_REARME         = 0.5    # s sin hueco para poder contar otra bifurcación (cuenta cada Y una vez)
+BIF_CONFIRMACION   = 0.030  # s que debe durar seguido un hueco FUERTE (centro sin línea y línea en los DOS laterales)
+# Un hueco débil (solo los sensores centrales vecinos) puede ser el sensor central parpadeando por las
+# vibraciones sobre una línea gruesa, así que debe durar más: es el parámetro bifConfirm (ms) del dashboard
+BIF_REARME         = 1.0    # s sin hueco para poder contar otra bifurcación (cuenta cada Y una vez)
 
 # --- CÓMO TOMA EL CARRITO UNA BIFURCACIÓN EN Y ---
 # Antes de cada Y hay una marca negra en el suelo, a la izquierda o a la derecha, que ven los sensores
@@ -60,8 +62,9 @@ BIF_REARME         = 0.5    # s sin hueco para poder contar otra bifurcación (c
 # el PID lo mete en la rama elegida, y cuando la otra rama sale de su vista recupera la velocidad normal.
 BIF_MARCA_CONFIRMACION = 0.020  # s que la marca debe verse seguida (filtra el ruido de un sensor)
 BIF_APROX_MAX          = 6.0    # s sin hallar la Y tras la marca: se olvida la marca y vuelve a la velocidad normal
-BIF_RAMA_SALIDA        = 0.25   # s sin ver la otra rama para dar por tomada la rama elegida
-BIF_RAMA_MAX           = 2.0    # s máximos tomando la rama (por seguridad)
+BIF_RAMA_SALIDA        = 0.15   # s sin ver la otra rama para dar por tomada la rama elegida
+BIF_RAMA_MAX           = 1.5    # s máximos tomando la rama (por seguridad)
+BIF_EVENTOS_MAX        = 12     # Últimos eventos de bifurcación que guarda el dashboard (marcas, Y, ramas)
 BIF_DIRECCION_DEFECTO  = -1     # Sin marca: la rama de la izquierda (-1 izquierda, +1 derecha)
 
 # Si de pronto ningún sensor digital ve la línea (p. ej. al cruzar una marca de color) y el carrito
@@ -146,6 +149,7 @@ PARAMETROS_POR_DEFECTO = {
     "perdidaLinea": 1000,   # ms sin ver la línea (ningún sensor digital) tras los que el carrito se detiene; 0 = off
     "rectoPerdida": 300,    # ms que sigue recto sin corregir al perder la línea yendo centrado; 0 = off
     "vMinima": 90,          # PWM al acercarse a una bifurcación en Y tras ver la marca (30-255)
+    "bifConfirm": 120,      # ms que debe durar un hueco débil para contar una Y (30-500); más = menos falsos
     "calibVelocidad": CALIB_VELOCIDAD,       # PWM del giro de calibración (100-255)
     "calibKick": CALIB_KICK_MS,              # ms de golpe de arranque (velocidad máxima del perfil rápido) al empezar a girar; 0 = off
     "calibGiroMax": CALIB_GIRO_MAX,          # ms máximos para completar todas las vueltas (2000-30000)
@@ -163,7 +167,7 @@ PARAMETROS_POR_DEFECTO = {
 # Parámetros de /actualizar que deben traer un número: un valor vacío o con letras se rechaza
 # entero en lugar de guardarse como 0 (un campo vacío del dashboard dejaría kp = 0 o vBase = 0)
 CLAVES_ENTERAS = ("umbral", "vBase", "vMax", "vBaseRapida", "vMaxRapida", "balance", "fPwm", "bNeo", "bTCS",
-                  "margenColor", "confirmColor", "intervaloColor", "frenoCurva", "perdidaLinea", "rectoPerdida", "vMinima",
+                  "margenColor", "confirmColor", "intervaloColor", "frenoCurva", "perdidaLinea", "rectoPerdida", "vMinima", "bifConfirm",
                   "calibVelocidad", "calibKick", "calibGiroMax", "calibPasadas", "calibVueltas",
                   "activo", "calibrar", "giros", "rapido", "colores", "borrarColores", "borrarBifurcaciones")
 CLAVES_REALES = ("kp", "ki", "kd")
@@ -260,6 +264,9 @@ class Cerebro:
         self.umbralGiro = 2000
         self.direccionProximoGiro = -1
         self.velocidadMinima = 90        # PWM al acercarse a una bifurcación en Y (dashboard)
+        self.bifConfirmMs = 120          # ms que debe durar un hueco débil para contar una Y (dashboard)
+        self.bifEventos = []             # Últimos eventos de bifurcación (texto) para diagnosticar en pista
+        self.bifT0 = None                # Instante del primer evento de la carrera: los tiempos salen relativos
         self.marcaLado = None            # Lado de la marca que se está viendo (-1 izq, +1 der) y desde cuándo
         self.marcaDesde = None
         self.aproximando = False         # Vio la marca y baja la velocidad hasta encontrar la Y
@@ -412,6 +419,7 @@ class Cerebro:
         self.tiempoPerdidaLinea = constrain(leer("perdidaLinea", int), 0, 5000)
         self.tiempoRectoPerdida = constrain(leer("rectoPerdida", int), 0, 2000)
         self.velocidadMinima = constrain(leer("vMinima", int), 30, 255)
+        self.bifConfirmMs = constrain(leer("bifConfirm", int), 30, 500)
         self.calibVelocidad = constrain(leer("calibVelocidad", int), 100, 255)
         self.calibKickMs = constrain(leer("calibKick", int), 0, 300)
         self.calibGiroMaxMs = constrain(leer("calibGiroMax", int), 2000, 30000)
@@ -475,6 +483,7 @@ class Cerebro:
             "perdidaLinea": self.tiempoPerdidaLinea,
             "rectoPerdida": self.tiempoRectoPerdida,
             "vMinima": self.velocidadMinima,
+            "bifConfirm": self.bifConfirmMs,
             "calibVelocidad": self.calibVelocidad,
             "calibKick": self.calibKickMs,
             "calibGiroMax": self.calibGiroMaxMs,
@@ -773,10 +782,11 @@ class Cerebro:
             self.error = 0
         else:
             # Tomando una rama de la Y: se ignoran los sensores del lado contrario para que el PID la siga
+            # (solo mientras se ven las dos ramas: si ya no hay hueco, un falso positivo no puede dejarlo ciego)
             latI, cI, cD, latD = irLatIzq, irCentIzq, irCentDer, irLatDer
-            if self.ramaDireccion == 1:
+            if self.ramaDireccion == 1 and self.bifHuecoVisto:
                 latI = cI = 0
-            elif self.ramaDireccion == -1:
+            elif self.ramaDireccion == -1 and self.bifHuecoVisto:
                 cD = latD = 0
             self.calcularCorreccionPID(latI, cI, irCentro, cD, latD)
 
@@ -800,7 +810,11 @@ class Cerebro:
         hasta que el hueco desaparece BIF_REARME segundos no vuelve a armarse."""
         latIzq, cIzq, centro, cDer, latDer = self.lecturasIR[1:6]
         activos = latIzq + cIzq + centro + cDer + latDer
+        # Hueco débil: centro sin línea con línea a ambos lados (sensores centrales vecinos o laterales).
+        # Hueco fuerte: además los DOS laterales ven línea, es decir, hay dos líneas separadas por al menos
+        # 4 sensores: una línea gruesa con el sensor central parpadeando no lo produce nunca.
         hueco = centro == 0 and (latIzq or cIzq) and (cDer or latDer)
+        fuerte = centro == 0 and latIzq and latDer
         self.bifHuecoVisto = bool(hueco)
 
         if centro == 1 and activos <= 3:
@@ -823,14 +837,23 @@ class Cerebro:
             if self.bifTroncoVisto is None or ahora - self.bifTroncoVisto > BIF_TRONCO_VENTANA:
                 return False                 # Hueco sin tronco antes: no es una Y
             self.bifHuecoDesde = ahora
-        if ahora - self.bifHuecoDesde >= BIF_CONFIRMACION:
+        duracion = ahora - self.bifHuecoDesde
+        if (fuerte and duracion >= BIF_CONFIRMACION) or duracion >= self.bifConfirmMs / 1000:
             self.conteoBifurcaciones += 1
             self.bifContada = True
             self.bifUltimoPatron = " ".join(str(int(s)) for s in (latIzq, cIzq, centro, cDer, latDer))
-            print(f"-> Bifurcación Y detectada (n.º {self.conteoBifurcaciones}, sensores {self.bifUltimoPatron})")
+            nivel = "fuerte" if fuerte else "débil"
+            self.anotarEventoBif(f"Y n.º {self.conteoBifurcaciones} ({nivel}, {round(duracion * 1000)} ms): {self.bifUltimoPatron}", ahora)
+            print(f"-> Bifurcación Y detectada (n.º {self.conteoBifurcaciones}, {nivel}, sensores {self.bifUltimoPatron})")
             return True
         return False
 
+    def anotarEventoBif(self, texto, ahora):
+        """Guarda los últimos eventos de bifurcación (marcas, Y, ramas) para verlos en el dashboard."""
+        if self.bifT0 is None:
+            self.bifT0 = ahora
+        self.bifEventos.append(f"+{ahora - self.bifT0:.2f} s  {texto}")
+        del self.bifEventos[:-BIF_EVENTOS_MAX]
     def reiniciarAproximacion(self):
         """Olvida la marca y la rama en curso (al parar, al arrancar o al expirar la aproximación)."""
         self.marcaLado = None
@@ -856,6 +879,8 @@ class Cerebro:
             self.marcaLado = lado
             self.marcaDesde = ahora
         elif ahora - self.marcaDesde >= BIF_MARCA_CONFIRMACION and self.ramaDireccion is None:
+            if not self.aproximando or self.direccionProximoGiro != lado:
+                self.anotarEventoBif(f"Marca {'izquierda' if lado == -1 else 'derecha'} (exterior {extIzq if lado == -1 else extDer}, umbral {umbralIzq if lado == -1 else umbralDer})", ahora)
             self.direccionProximoGiro = lado
             self.aproximando = True
             self.inicioAproximacion = ahora      # Mientras siga sobre la marca el plazo se renueva
@@ -864,6 +889,7 @@ class Cerebro:
         """Aproximación (velocidad mínima) -> Y detectada -> toma de la rama -> vuelta a la velocidad normal."""
         if self.aproximando and ahora - self.inicioAproximacion > BIF_APROX_MAX:
             print("! Marca de bifurcación sin Y: se olvida y vuelve a la velocidad normal.")
+            self.anotarEventoBif("Marca sin Y: se olvida", ahora)
             self.reiniciarAproximacion()
         if yDetectada and self.ramaDireccion is None:
             self.ramaDireccion = self.direccionProximoGiro
@@ -873,6 +899,7 @@ class Cerebro:
             self.ramaSinHuecoDesde = None
             lado = "derecha" if self.ramaDireccion == 1 else "izquierda"
             print(f"-> Y: toma la rama de la {lado} ({'por la marca' if self.ramaPorMarca else 'por defecto, sin marca'})")
+            self.anotarEventoBif(f"Toma la rama de la {lado} ({'marca' if self.ramaPorMarca else 'por defecto'})", ahora)
         if self.ramaDireccion is not None:
             if self.bifHuecoVisto:
                 self.ramaSinHuecoDesde = None
@@ -880,6 +907,7 @@ class Cerebro:
                 self.ramaSinHuecoDesde = ahora
             terminada = (self.ramaSinHuecoDesde is not None and ahora - self.ramaSinHuecoDesde >= BIF_RAMA_SALIDA)
             if terminada or ahora - self.inicioRama >= BIF_RAMA_MAX:
+                self.anotarEventoBif("Rama tomada" if terminada else "Rama: tiempo máximo", ahora)
                 self.reiniciarAproximacion()     # Rama tomada: velocidad normal y de nuevo sin marca (izquierda por defecto)
 
     def estadoBifurcacion(self):
@@ -894,6 +922,8 @@ class Cerebro:
 
     def reiniciarBifurcaciones(self):
         self.conteoBifurcaciones = 0
+        self.bifEventos = []
+        self.bifT0 = None
         self.bifUltimoPatron = "-"
         self.bifHuecoDesde = None
         self.bifContada = False
@@ -1279,6 +1309,8 @@ class Cerebro:
                 "perdidaLinea": self.tiempoPerdidaLinea,
                 "rectoPerdida": self.tiempoRectoPerdida,
                 "vMinima": self.velocidadMinima,
+                "bifConfirm": self.bifConfirmMs,
+                "bifEventos": list(self.bifEventos),
                 "bifEstado": self.estadoBifurcacion(),
                 "rectosSinLinea": self.rectosSinLinea,
                 "calibVelocidad": self.calibVelocidad,
@@ -1442,6 +1474,9 @@ class Cerebro:
                 huboCambioParametros = True
             if "vMinima" in args:
                 self.velocidadMinima = constrain(aEntero(args["vMinima"]), 30, 255)
+                huboCambioParametros = True
+            if "bifConfirm" in args:
+                self.bifConfirmMs = constrain(aEntero(args["bifConfirm"]), 30, 500)
                 huboCambioParametros = True
             if "calibVelocidad" in args:
                 self.calibVelocidad = constrain(aEntero(args["calibVelocidad"]), 100, 255)

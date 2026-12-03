@@ -76,6 +76,44 @@ ver(c, TRONCO, 0.0, 0.5); ver(c, HUECO, 0.5, 0.51); ver(c, TRONCO, 0.51, 1.0)
 assert c.conteoBifurcaciones == 0
 print("FALSOS POSITIVOS OK")
 
+# --- Falsos positivos en marcha: el sensor central parpadeando sobre una línea gruesa ---
+c = nuevo()
+for k in range(40):                                  # 40 parpadeos de 60 ms del central, cada 200 ms
+    t0 = k * 0.2
+    ver(c, ENSANCHA, t0, t0 + 0.14); ver(c, HUECO, t0 + 0.14, t0 + 0.2)
+assert c.conteoBifurcaciones == 0, c.conteoBifurcaciones
+c = nuevo()                                          # un hueco débil hay que verlo bifConfirm ms (120 por defecto)
+ver(c, TRONCO, 0.0, 0.3); ver(c, HUECO, 0.3, 0.41); ver(c, TRONCO, 0.41, 0.8)
+assert c.conteoBifurcaciones == 0
+c = nuevo(); ver(c, TRONCO, 0.0, 0.3); ver(c, HUECO, 0.3, 0.5)
+assert c.conteoBifurcaciones == 1 and "débil" in c.bifEventos[-1], c.bifEventos
+c = nuevo()                                          # un hueco fuerte (los dos laterales) basta con 30 ms
+ver(c, TRONCO, 0.0, 0.3); ver(c, (1, 0, 0, 0, 1), 0.3, 0.35)
+assert c.conteoBifurcaciones == 1 and "fuerte" in c.bifEventos[-1]
+print("PARPADEO DEL CENTRAL OK")
+
+# --- Parámetro bifConfirm: límites, persistencia, vacíos y efecto ---
+c = nuevo()
+assert c.bifConfirmMs == 120 and c.estado()["bifConfirm"] == 120
+c.actualizar({"bifConfirm": "1"}); assert c.bifConfirmMs == 30
+c.actualizar({"bifConfirm": "9999"}); assert c.bifConfirmMs == 500
+c.actualizar({"bifConfirm": "60"}); assert cb.Cerebro(c.archivoConfig).bifConfirmMs == 60
+error = c.actualizar({"bifConfirm": "", "kp": "9"})
+assert error and "bifConfirm" in error and c.bifConfirmMs == 60
+ver(c, TRONCO, 0.0, 0.3); ver(c, HUECO, 0.3, 0.37)   # con 60 ms ya cuenta
+assert c.conteoBifurcaciones == 1
+print("BIFCONFIRM OK")
+
+# --- Registro de eventos para diagnosticar en pista: se vacía con PONER A CERO ---
+c = nuevo(); pasar_y(c, 0.0)
+e = c.estado()
+assert len(e["bifEventos"]) == 1 and "Y n.º 1" in e["bifEventos"][0] and "0 1 0 1 0" in e["bifEventos"][0]
+for k in range(30):
+    c.reiniciarBifurcaciones(); pasar_y(c, 10 + k)
+assert len(c.estado()["bifEventos"]) <= cb.BIF_EVENTOS_MAX
+c.actualizar({"borrarBifurcaciones": "1"}); assert c.estado()["bifEventos"] == []
+print("EVENTOS OK")
+
 # --- Cuenta con el carrito parado (arrastrado a mano) y también en marcha; ARRANCAR pone a cero ---
 c = nuevo()
 assert not c.robotActivo
@@ -98,7 +136,7 @@ c = nuevo(activo=True); c.girosHabilitados = True
 with c.lock: c.interpretarTrama("S,0,1,0,0,0,1,0", 1.0)              # intersección con los dos laterales
 assert c.faseGiro is None
 t = ver(c, TRONCO, 1.0, 1.3); t = ver(c, ENSANCHA, t, t + 0.05)
-t = ver(c, HUECO, t, t + 0.1)
+t = ver(c, HUECO, t, t + 0.15)
 with c.lock: motores = c.interpretarTrama("S,0,0,1,0,1,0,0", t)
 assert c.conteoBifurcaciones == 1 and c.faseGiro is None and c.robotActivo and motores is not None
 print("SIN GIRO OK")

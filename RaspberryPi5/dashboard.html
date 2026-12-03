@@ -127,6 +127,10 @@
       Estado: <strong id="bifEstado">SIGUIENDO LA LÍNEA</strong><br>
       Sensores al detectar la última (izq · c.izq · centro · c.der · der): <strong id="bifPatron">-</strong>
     </div>
+    <div class="calib-info" style="text-align:left;">
+      Últimos eventos (el más reciente arriba):
+      <pre id="bifEventos" style="margin:4px 0 0 0; font-size:11px; white-space:pre-wrap; color:#ce93d8;">(sin eventos)</pre>
+    </div>
     <p style="font-size:12px; color:#aaa; margin:8px 0 4px 0;">Al ver una marca negra a un lado (sensores exteriores) el carrito baja a la velocidad mínima hasta encontrar la Y y toma la rama de ese lado; sin marca toma la izquierda. Cuenta una Y cuando una sola línea se parte en dos con un hueco en el sensor central; también cuenta con el carrito parado (arrástralo a mano).</p>
     <button class="btn btn-cancelar" onclick="borrarBifurcaciones()">PONER A CERO</button>
   </div>
@@ -215,6 +219,7 @@
     <div class="input-group"><label>Detener tras estos ms sin ver la línea (0 = off):</label><input type="number" id="perdidaLinea" min="0" max="5000"></div>
     <div class="input-group"><label>Seguir recto sin corregir al perder la línea yendo centrado (ms, 0 = off):</label><input type="number" id="rectoPerdida" min="0" max="2000"></div>
     <div class="input-group"><label>Velocidad mínima al acercarse a una bifurcación Y (PWM, 30-255):</label><input type="number" id="vMinima" min="30" max="255"></div>
+    <div class="input-group"><label>Sensibilidad de la Y: ms que debe durar un hueco débil (30-500; más = menos falsos):</label><input type="number" id="bifConfirm" min="30" max="500"></div>
     <hr>
     <p class="perfil-titulo" style="color:#82b1ff;">Giro de calibración (360° en el sitio)</p>
     <div class="input-group"><label>Velocidad del giro (PWM, 100-255):</label><input type="number" id="calibVelocidad" min="100" max="255"></div>
@@ -445,6 +450,7 @@
           document.getElementById('conteoBif').innerText = data.bifurcaciones;
           document.getElementById('bifPatron').innerText = data.bifPatron;
           document.getElementById('bifEstado').innerText = data.bifEstado;
+          document.getElementById('bifEventos').innerText = data.bifEventos.length ? data.bifEventos.slice().reverse().join('\n') : '(sin eventos)';
 
           let btnP = document.getElementById('btnPerfil');
           estadoRapido = data.rapido;
@@ -479,6 +485,7 @@
             document.getElementById('perdidaLinea').value = data.perdidaLinea;
             document.getElementById('rectoPerdida').value = data.rectoPerdida;
             document.getElementById('vMinima').value = data.vMinima;
+            document.getElementById('bifConfirm').value = data.bifConfirm;
             document.getElementById('calibVelocidad').value = data.calibVelocidad;
             document.getElementById('calibKick').value = data.calibKick;
             document.getElementById('calibGiroMax').value = data.calibGiroMax;
@@ -653,13 +660,14 @@
       let perdidaLinea = document.getElementById('perdidaLinea').value;
       let rectoPerdida = document.getElementById('rectoPerdida').value;
       let vMinima = document.getElementById('vMinima').value;
+      let bifConfirm = document.getElementById('bifConfirm').value;
       let calibVelocidad = document.getElementById('calibVelocidad').value;
       let calibKick = document.getElementById('calibKick').value;
       let calibGiroMax = document.getElementById('calibGiroMax').value;
       let calibPasadas = document.getElementById('calibPasadas').value;
       let calibVueltas = document.getElementById('calibVueltas').value;
 
-      fetch(`/actualizar?kp=${kp}&ki=${ki}&kd=${kd}&vBase=${vBase}&vMax=${vMax}&vBaseRapida=${vBaseRapida}&vMaxRapida=${vMaxRapida}&balance=${balance}&fPwm=${fPwm}&umbral=${umbral}&bNeo=${bNeo}&bTCS=${bTCS}&margenColor=${margenColor}&confirmColor=${confirmColor}&intervaloColor=${intervaloColor}&frenoCurva=${frenoCurva}&perdidaLinea=${perdidaLinea}&rectoPerdida=${rectoPerdida}&vMinima=${vMinima}&calibVelocidad=${calibVelocidad}&calibKick=${calibKick}&calibGiroMax=${calibGiroMax}&calibPasadas=${calibPasadas}&calibVueltas=${calibVueltas}`, { method: 'POST' })
+      fetch(`/actualizar?kp=${kp}&ki=${ki}&kd=${kd}&vBase=${vBase}&vMax=${vMax}&vBaseRapida=${vBaseRapida}&vMaxRapida=${vMaxRapida}&balance=${balance}&fPwm=${fPwm}&umbral=${umbral}&bNeo=${bNeo}&bTCS=${bTCS}&margenColor=${margenColor}&confirmColor=${confirmColor}&intervaloColor=${intervaloColor}&frenoCurva=${frenoCurva}&perdidaLinea=${perdidaLinea}&rectoPerdida=${rectoPerdida}&vMinima=${vMinima}&bifConfirm=${bifConfirm}&calibVelocidad=${calibVelocidad}&calibKick=${calibKick}&calibGiroMax=${calibGiroMax}&calibPasadas=${calibPasadas}&calibVueltas=${calibVueltas}`, { method: 'POST' })
         .then(res => res.text().then(texto => alert(res.ok
           ? 'Parámetros guardados permanentemente en la Raspberry Pi (config.json)'
           : 'Rechazado: ' + texto)));

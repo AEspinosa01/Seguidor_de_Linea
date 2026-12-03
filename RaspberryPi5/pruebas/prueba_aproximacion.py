@@ -8,7 +8,7 @@ import cerebro as cb
 
 BASE = 150
 FONDO, MARCA = 500, 3500          # Lectura de los exteriores sobre el fondo / sobre la marca (umbral 2000)
-CENTRO, ENSANCHA, HUECO, UNA_RAMA = (0, 0, 1, 0, 0), (0, 1, 1, 1, 0), (0, 1, 0, 1, 0), (0, 0, 1, 0, 0)
+CENTRO, ENSANCHA, HUECO, UNA_RAMA = (0, 0, 1, 0, 0), (0, 1, 1, 1, 0), (1, 1, 0, 1, 1), (0, 0, 1, 0, 0)   # hueco fuerte
 
 def nuevo(**params):
     c = cb.Cerebro(os.path.join(tempfile.mkdtemp(), "config.json"))
@@ -64,6 +64,15 @@ assert c.ramaDireccion is None and m == (BASE, BASE) and c.direccionProximoGiro 
 assert c.estadoBifurcacion() == "SIGUIENDO LA LÍNEA" and c.robotActivo
 print("Y CON MARCA DERECHA OK")
 
+# --- La máscara solo vale mientras se ven las dos ramas: sin hueco el PID usa todos los sensores ---
+c = nuevo()
+m, t = ver(c, CENTRO, 0.0, 0.3, extD=MARCA)
+m, t = hasta_la_y(c, t)
+assert c.ramaDireccion == 1
+m, t = ver(c, (0, 1, 1, 0, 0), t, t + 0.05)               # sin hueco, línea hacia la izquierda: corrige hacia ella
+assert c.ramaDireccion == 1 and m[0] < m[1], m
+print("MÁSCARA SOLO CON HUECO OK")
+
 # --- Marca izquierda: toma la izquierda ---
 c = nuevo()
 m, t = ver(c, CENTRO, 0.0, 0.5)
@@ -85,7 +94,7 @@ print("Y SIN MARCA OK")
 c = nuevo()
 m, t = ver(c, CENTRO, 0.0, 0.3, extD=MARCA)
 m, t = hasta_la_y(c, t)
-m, t = ver(c, UNA_RAMA, t, t + 0.6)
+m, t = ver(c, UNA_RAMA, t, t + cb.BIF_REARME + 0.2)
 assert c.ramaDireccion is None and c.direccionProximoGiro == -1
 m, t = hasta_la_y(c, t)                                  # otra Y sin marca: izquierda
 assert c.ramaDireccion == -1 and c.conteoBifurcaciones == 2

@@ -291,13 +291,13 @@ Igual que antes:
 `detectarBifurcacionY()` corre en cada trama `S` (también con el carrito parado, pero no mientras calibra, y solo con la detección activada) y por sí sola **no mueve los motores**: cuenta y avisa de que acaba de encontrar una Y (de eso se encarga la sección 5.3c). Mira los 5 sensores digitales (1 = línea) y busca el momento en que una sola línea se parte en dos:
 
 1. **Tronco:** el sensor central sobre la línea y como mucho 3 sensores activos. Se anota el instante del último tronco visto.
-2. **Hueco:** el sensor central **sin** línea, con línea a su izquierda (lateral o central izquierdo) **y** a su derecha (central derecho o lateral). Ejemplos: `1 1 0 1 1`, `0 1 0 1 0`, `1 0 0 0 1`. Una recta, una curva, una T o un cruce (todos los sensores a la vez) no lo producen.
-3. **Cuenta una Y** si el hueco aparece menos de `BIF_TRONCO_VENTANA` (0,5 s) después de un tronco y dura seguido `BIF_CONFIRMACION` (30 ms, filtra el parpadeo de un sensor).
-4. **Una sola vez por Y:** hasta que el hueco desaparezca `BIF_REARME` (0,5 s) no se arma otra cuenta.
+2. **Hueco:** el sensor central **sin** línea, con línea a su izquierda (lateral o central izquierdo) **y** a su derecha (central derecho o lateral). Hay dos niveles: **fuerte** si además los **dos laterales** ven línea (dos líneas separadas por al menos 4 sensores: `1 1 0 1 1`, `1 0 0 0 1`) y **débil** si solo son los vecinos del centro (`0 1 0 1 0`). Una recta, una curva, una T o un cruce (todos los sensores a la vez) no lo producen.
+3. **Cuenta una Y** si el hueco aparece menos de `BIF_TRONCO_VENTANA` (0,5 s) después de un tronco y dura seguido: `BIF_CONFIRMACION` (30 ms) si es **fuerte**, o `bifConfirm` ms (parámetro del dashboard, **120** por defecto, 30–500) si es **débil**. El nivel débil necesita más tiempo porque una línea gruesa con el sensor central **parpadeando por las vibraciones** al avanzar lo imita; el fuerte no puede imitarse así.
+4. **Una sola vez por Y:** hasta que el hueco desaparezca `BIF_REARME` (1 s) no se arma otra cuenta.
 
 El contador (`conteoBifurcaciones`, en `/estado` como `bifurcaciones`, y el patrón de la última como `bifPatron`) se pone a cero en cada ARRANCAR, se conserva al PARAR y se puede poner a cero con el botón **PONER A CERO** del dashboard (`borrarBifurcaciones=1`). Como cuenta con el carrito parado, se puede **arrastrar a mano sobre la Y** y mirar el contador sin riesgo. Probado en simulación con `prueba_bifurcacion.py`.
 
-**Si en pista no cuenta o cuenta de más:** `BIF_CONFIRMACION` más baja si la Y pasa muy rápido y se pierde; más alta si cuenta de más por parpadeos. Si cuenta dos veces la misma Y, sube `BIF_REARME`. El patrón guardado de la última detección (`bifPatron`) dice qué vieron los sensores.
+**Si en pista cuenta de más** (se «vuelve loco»): sube `bifConfirm` (200–300 ms) en el dashboard; si sigue, mira el recuadro **Últimos eventos** de la tarjeta de bifurcaciones: cada evento dice el instante, si fue fuerte o débil, cuánto duró el hueco y la lectura de los 5 sensores, y con eso se ve qué lo dispara (marca, color, línea gruesa...). **Si no cuenta una Y real:** baja `bifConfirm`. Si cuenta dos veces la misma Y, sube `BIF_REARME`. Mientras prueba, el botón DETECCIÓN DE BIFURCACIONES lo apaga todo.
 
 ### 5.3c Cómo toma el carrito la bifurcación en Y
 
@@ -305,8 +305,8 @@ Antes de cada Y hay una **marca negra** en el suelo, a la izquierda o a la derec
 
 1. **Marca:** un sensor exterior por encima de su umbral durante `BIF_MARCA_CONFIRMACION` (20 ms). Si lo ven los dos a la vez (una línea que cruza) es ambiguo y se ignora. La marca fija `direccionProximoGiro` (izquierda `-1`, derecha `+1`).
 2. **Aproximación:** el carrito **baja a la velocidad mínima** (`vMinima`, PWM, 90 por defecto) sin dejar de seguir la línea con el PID. Nunca sube por encima de la velocidad del perfil. Si pasan `BIF_APROX_MAX` (6 s) sin encontrar la Y, olvida la marca y vuelve a la velocidad normal.
-3. **Y encontrada** (sección 5.3b): toma la rama del lado de la marca. Si no hubo marca, toma la de la **izquierda** (`BIF_DIRECCION_DEFECTO`). No se detiene ni gira en el sitio: durante la rama **ignora los sensores del lado contrario** (los dos de la izquierda para ir a la derecha y al revés), así que el mismo PID lo mete en la rama elegida. Sigue a velocidad mínima mientras gira.
-4. **Rama tomada:** cuando la otra rama lleva `BIF_RAMA_SALIDA` (0,25 s) fuera de la vista (o pasan `BIF_RAMA_MAX`, 2 s), recupera la velocidad normal y vuelve a "sin marca" (izquierda por defecto para la próxima Y).
+3. **Y encontrada** (sección 5.3b): toma la rama del lado de la marca. Si no hubo marca, toma la de la **izquierda** (`BIF_DIRECCION_DEFECTO`). No se detiene ni gira en el sitio: durante la rama **ignora los sensores del lado contrario** (los dos de la izquierda para ir a la derecha y al revés) **solo mientras ve las dos ramas** (hay hueco); sin hueco usa todos los sensores, así un falso positivo no deja al carrito medio ciego. El mismo PID lo mete en la rama elegida. Sigue a velocidad mínima mientras gira.
+4. **Rama tomada:** cuando la otra rama lleva `BIF_RAMA_SALIDA` (0,15 s) fuera de la vista (o pasan `BIF_RAMA_MAX`, 1,5 s), recupera la velocidad normal y vuelve a "sin marca" (izquierda por defecto para la próxima Y).
 
 El dashboard muestra el *Estado*: `SIGUIENDO LA LÍNEA`, `APROXIMANDO A LA Y (marca DERECHA, vel. mínima)`, `TOMANDO LA RAMA DERECHA (marca)` o `DETECCIÓN DESACTIVADA`.
 
@@ -556,6 +556,7 @@ Parámetros de `/actualizar` (los mismos que antes):
 | `accionRojo`, `accionVerde`, `accionAzul` | Acción de cada color para la carrera que arranca: `PERFIL`, `DETENER` o `RETROCEDER`. Solo se leen junto con `activo=1` | No |
 | `calibrar` (1) | Inicia la calibración de los sensores exteriores (solo con enlace y el robot detenido) | No |
 | `giros` (0/1) | Activa o desactiva la detección y toma de bifurcaciones en Y (botón DETECCIÓN DE BIFURCACIONES; activada por defecto) | Sí |
+| `bifConfirm` | Milisegundos que debe durar un hueco débil para contar una Y (30–500, 120 por defecto; sección 5.3b) | Sí |
 | `vMinima` | PWM al acercarse a una bifurcación Y tras ver la marca (30–255, 90 por defecto; sección 5.3c) | Sí |
 | `borrarBifurcaciones` (1) | Pone a cero el contador de bifurcaciones en Y | No |
 | `umbral` | Umbral manual de los sensores analógicos, usado solo mientras no hay calibración | Sí |
@@ -594,6 +595,7 @@ Valores por defecto (primer arranque o archivo borrado), los mismos que tenía l
 | `fPwm` | 500 Hz |
 | `giros` | true |
 | `vMinima` | 90 |
+| `bifConfirm` | 120 (ms) |
 | `umbral` | 2000 |
 | `bNeo` | 255 |
 | `bTCS` | 255 (antes 180) |
