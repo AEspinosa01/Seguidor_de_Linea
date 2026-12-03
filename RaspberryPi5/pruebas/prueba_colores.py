@@ -105,3 +105,32 @@ assert trama(c, "S,0,0,1,0,0,0,0", 1.03) == (-150, -150)
 c.balanceMotores = 10; assert trama(c, RECTO, 1.04) == (-160, -140); c.balanceMotores = 0
 assert trama(c, RECTO, 4.01) == (220, 220) and c.perfilActivoRapido()   # vuelve a la velocidad rápida
 print("REVERSA RECTA OK")
+
+# Reversa: trim propio (se suma al balance) y velocidad propia; por defecto idénticos a la reversa recta de antes
+c = nuevo()
+assert c.balanceReversa == 0 and c.velReversa == 0
+assert c.estado()["balanceReversa"] == 0 and c.estado()["velReversa"] == 0
+c.velocidadBase = 150
+c.actualizar({"balanceReversa": "12"})
+trama(c, AZUL, 1.0)
+assert trama(c, RECTO, 1.01) == (-162, -138)          # izquierda retrocede más: la parte delantera gira a la izquierda
+c.balanceMotores = 10
+assert trama(c, RECTO, 1.02) == (-172, -128)          # se suma al balance normal
+c.balanceMotores = 0; c.actualizar({"balanceReversa": "-12"})
+assert trama(c, RECTO, 1.03) == (-138, -162)
+c.actualizar({"balanceReversa": "0", "velReversa": "200"})
+assert trama(c, RECTO, 1.04) == (-200, -200)           # velocidad propia, independiente de vBase
+assert trama(c, RECTO, 4.01) == (150, 150)             # y al terminar vuelve a la velocidad de siempre
+c.actualizar({"balanceReversa": "900", "velReversa": "999"})
+assert (c.balanceReversa, c.velReversa) == (100, 255)
+c.actualizar({"balanceReversa": "-900", "velReversa": "-5"})
+assert (c.balanceReversa, c.velReversa) == (-100, 0)
+c.actualizar({"balanceReversa": "7", "velReversa": "180"})
+d = cb.Cerebro(c.archivoConfig)
+assert (d.balanceReversa, d.velReversa) == (7, 180)    # persisten
+error = c.actualizar({"velReversa": "", "balanceReversa": "3"})
+assert error and "velReversa" in error and c.balanceReversa == 7   # vacío: se rechaza entero
+# Los parámetros de reversa no afectan la marcha hacia delante
+c = nuevo(); c.actualizar({"balanceReversa": "30", "velReversa": "255"})
+assert trama(c, RECTO, 1.0) == (c.velocidadBase, c.velocidadBase)
+print("REVERSA AJUSTABLE OK")

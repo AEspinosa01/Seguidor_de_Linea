@@ -208,6 +208,11 @@
       <label style="color:#00e676; font-weight:bold;">Trim Balance L/R (-100 a 100):</label>
       <input type="number" id="balance" min="-100" max="100">
     </div>
+    <div class="input-group" style="background: #333; padding: 5px; border-radius: 4px;">
+      <label style="color:#00e676; font-weight:bold;">Reversa: trim extra L/R (-100 a 100; si la parte delantera se va a la DERECHA poner positivo, a la IZQUIERDA negativo):</label>
+      <input type="number" id="balanceReversa" min="-100" max="100">
+    </div>
+    <div class="input-group"><label>Reversa: velocidad (PWM, 0 = la base del perfil normal):</label><input type="number" id="velReversa" min="0" max="255"></div>
     <div class="input-group"><label>Frecuencia PWM (Hz):</label><input type="number" id="fPwm" min="100" max="40000"></div>
     <hr>
     <div class="input-group"><label>Brillo NeoPixel (0-255):</label><input type="number" id="bNeo" min="0" max="255"></div>
@@ -475,6 +480,8 @@
             document.getElementById('vBaseRapida').value = data.vBaseRapida;
             document.getElementById('vMaxRapida').value = data.vMaxRapida;
             document.getElementById('balance').value = data.balance;
+            document.getElementById('balanceReversa').value = data.balanceReversa;
+            document.getElementById('velReversa').value = data.velReversa;
             document.getElementById('fPwm').value = data.fPwm;
             document.getElementById('umbral').value = data.umbral;
             document.getElementById('bNeo').value = data.bNeo;
@@ -651,6 +658,8 @@
       let vBaseRapida = document.getElementById('vBaseRapida').value;
       let vMaxRapida = document.getElementById('vMaxRapida').value;
       let balance = document.getElementById('balance').value;
+      let balanceReversa = document.getElementById('balanceReversa').value;
+      let velReversa = document.getElementById('velReversa').value;
       let fPwm = document.getElementById('fPwm').value;
       let umbral = document.getElementById('umbral').value;
       let bNeo = document.getElementById('bNeo').value;
@@ -670,7 +679,7 @@
       let calibPasadas = document.getElementById('calibPasadas').value;
       let calibVueltas = document.getElementById('calibVueltas').value;
 
-      fetch(`/actualizar?kp=${kp}&ki=${ki}&kd=${kd}&vBase=${vBase}&vMax=${vMax}&vBaseRapida=${vBaseRapida}&vMaxRapida=${vMaxRapida}&balance=${balance}&fPwm=${fPwm}&umbral=${umbral}&bNeo=${bNeo}&bTCS=${bTCS}&margenColor=${margenColor}&confirmColor=${confirmColor}&intervaloColor=${intervaloColor}&frenoCurva=${frenoCurva}&perdidaLinea=${perdidaLinea}&rectoPerdida=${rectoPerdida}&vMinima=${vMinima}&bifConfirm=${bifConfirm}&bifAprox=${bifAprox}&calibVelocidad=${calibVelocidad}&calibKick=${calibKick}&calibGiroMax=${calibGiroMax}&calibPasadas=${calibPasadas}&calibVueltas=${calibVueltas}`, { method: 'POST' })
+      fetch(`/actualizar?kp=${kp}&ki=${ki}&kd=${kd}&vBase=${vBase}&vMax=${vMax}&vBaseRapida=${vBaseRapida}&vMaxRapida=${vMaxRapida}&balance=${balance}&balanceReversa=${balanceReversa}&velReversa=${velReversa}&fPwm=${fPwm}&umbral=${umbral}&bNeo=${bNeo}&bTCS=${bTCS}&margenColor=${margenColor}&confirmColor=${confirmColor}&intervaloColor=${intervaloColor}&frenoCurva=${frenoCurva}&perdidaLinea=${perdidaLinea}&rectoPerdida=${rectoPerdida}&vMinima=${vMinima}&bifConfirm=${bifConfirm}&bifAprox=${bifAprox}&calibVelocidad=${calibVelocidad}&calibKick=${calibKick}&calibGiroMax=${calibGiroMax}&calibPasadas=${calibPasadas}&calibVueltas=${calibVueltas}`, { method: 'POST' })
         .then(res => res.text().then(texto => alert(res.ok
           ? 'Parámetros guardados permanentemente en la Raspberry Pi (config.json)'
           : 'Rechazado: ' + texto)));

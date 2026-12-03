@@ -157,6 +157,8 @@ PARAMETROS_POR_DEFECTO = {
     "vMinima": 90,          # PWM al acercarse a una bifurcación en Y tras ver la marca (30-255)
     "bifConfirm": 120,      # ms que debe durar un hueco débil para contar una Y (30-500); más = menos falsos
     "bifAprox": 3000,       # ms máximos yendo a velocidad mínima tras una marca sin encontrar la Y (500-15000)
+    "balanceReversa": 0,    # Compensación L/R extra solo al retroceder, se suma al balance (-100 a 100)
+    "velReversa": 0,        # PWM al retroceder (0 = la velocidad base del perfil normal; 1-255)
     "calibVelocidad": CALIB_VELOCIDAD,       # PWM del giro de calibración (100-255)
     "calibKick": CALIB_KICK_MS,              # ms de golpe de arranque (velocidad máxima del perfil rápido) al empezar a girar; 0 = off
     "calibGiroMax": CALIB_GIRO_MAX,          # ms máximos para completar todas las vueltas (2000-30000)
@@ -174,7 +176,7 @@ PARAMETROS_POR_DEFECTO = {
 # Parámetros de /actualizar que deben traer un número: un valor vacío o con letras se rechaza
 # entero en lugar de guardarse como 0 (un campo vacío del dashboard dejaría kp = 0 o vBase = 0)
 CLAVES_ENTERAS = ("umbral", "vBase", "vMax", "vBaseRapida", "vMaxRapida", "balance", "fPwm", "bNeo", "bTCS",
-                  "margenColor", "confirmColor", "intervaloColor", "frenoCurva", "perdidaLinea", "rectoPerdida", "vMinima", "bifConfirm", "bifAprox",
+                  "margenColor", "confirmColor", "intervaloColor", "frenoCurva", "perdidaLinea", "rectoPerdida", "vMinima", "bifConfirm", "bifAprox", "balanceReversa", "velReversa",
                   "calibVelocidad", "calibKick", "calibGiroMax", "calibPasadas", "calibVueltas",
                   "activo", "calibrar", "giros", "rapido", "colores", "borrarColores", "borrarBifurcaciones")
 CLAVES_REALES = ("kp", "ki", "kd")
@@ -273,6 +275,8 @@ class Cerebro:
         self.velocidadMinima = 90        # PWM al acercarse a una bifurcación en Y (dashboard)
         self.bifConfirmMs = 120          # ms que debe durar un hueco débil para contar una Y (dashboard)
         self.bifAproxMs = 3000           # ms máximos de aproximación lenta tras una marca sin hallar la Y (dashboard)
+        self.balanceReversa = 0          # Compensación L/R solo en reversa, extra al balance (dashboard)
+        self.velReversa = 0              # PWM en reversa (0 = velocidad base del perfil normal) (dashboard)
         self.ignorarMarcaLado = None     # Tras una rama, lado de las marcas que se ignoran hasta pasar la unión
         self.ignorarDesde = 0.0
         self.ignorarVista = False        # El sensor de ese lado ya vio la unión (falta que la supere)
@@ -432,6 +436,8 @@ class Cerebro:
         self.velocidadMinima = constrain(leer("vMinima", int), 30, 255)
         self.bifConfirmMs = constrain(leer("bifConfirm", int), 30, 500)
         self.bifAproxMs = constrain(leer("bifAprox", int), 500, 15000)
+        self.balanceReversa = constrain(leer("balanceReversa", int), -100, 100)
+        self.velReversa = constrain(leer("velReversa", int), 0, 255)
         self.calibVelocidad = constrain(leer("calibVelocidad", int), 100, 255)
         self.calibKickMs = constrain(leer("calibKick", int), 0, 300)
         self.calibGiroMaxMs = constrain(leer("calibGiroMax", int), 2000, 30000)
@@ -497,6 +503,8 @@ class Cerebro:
             "vMinima": self.velocidadMinima,
             "bifConfirm": self.bifConfirmMs,
             "bifAprox": self.bifAproxMs,
+            "balanceReversa": self.balanceReversa,
+            "velReversa": self.velReversa,
             "calibVelocidad": self.calibVelocidad,
             "calibKick": self.calibKickMs,
             "calibGiroMax": self.calibGiroMaxMs,
@@ -1290,11 +1298,14 @@ class Cerebro:
             return None
         if self.accionColor == "DETENER":
             return self.moverMotores(0, 0)
-        # Reversa recta SIEMPRE a la velocidad base del perfil normal, aunque vaya en el rápido:
+        # Reversa recta, sin PID (con el arreglo IR delante del eje, corregir con él en reversa es inestable).
+        # SIEMPRE a la velocidad base del perfil normal (o velReversa si se fijó), aunque vaya en el rápido:
         # a velocidad rápida el carrito pierde la línea. Al terminar, el perfil activo no cambió,
-        # así que sigue a la velocidad que llevaba.
-        velocidadBase = self.velocidadBase
-        return self.moverMotores(-(velocidadBase + self.balanceMotores), -(velocidadBase - self.balanceMotores))
+        # así que sigue a la velocidad que llevaba. El balance de reversa se suma al balance normal:
+        # con balanceReversa > 0 la rueda izquierda retrocede más rápido y la parte delantera gira a la izquierda.
+        velocidadBase = self.velReversa if self.velReversa > 0 else self.velocidadBase
+        ajuste = self.balanceMotores + self.balanceReversa
+        return self.moverMotores(-(velocidadBase + ajuste), -(velocidadBase - ajuste))
 
     # -----------------------------------------------------------------
     # Dashboard
@@ -1351,6 +1362,8 @@ class Cerebro:
                 "vMinima": self.velocidadMinima,
                 "bifConfirm": self.bifConfirmMs,
                 "bifAprox": self.bifAproxMs,
+                "balanceReversa": self.balanceReversa,
+                "velReversa": self.velReversa,
                 "bifEventos": list(self.bifEventos),
                 "bifEstado": self.estadoBifurcacion(),
                 "rectosSinLinea": self.rectosSinLinea,
@@ -1521,6 +1534,12 @@ class Cerebro:
                 huboCambioParametros = True
             if "bifAprox" in args:
                 self.bifAproxMs = constrain(aEntero(args["bifAprox"]), 500, 15000)
+                huboCambioParametros = True
+            if "balanceReversa" in args:
+                self.balanceReversa = constrain(aEntero(args["balanceReversa"]), -100, 100)
+                huboCambioParametros = True
+            if "velReversa" in args:
+                self.velReversa = constrain(aEntero(args["velReversa"]), 0, 255)
                 huboCambioParametros = True
             if "calibVelocidad" in args:
                 self.calibVelocidad = constrain(aEntero(args["calibVelocidad"]), 100, 255)

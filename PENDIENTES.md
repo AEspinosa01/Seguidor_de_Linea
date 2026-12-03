@@ -108,7 +108,7 @@ Con esos números se puede repetir el análisis de `RaspberryPi5/pruebas/analisi
 
 ## 3. Reversa y perfil rápido: ajustar en pista
 
-**Reversa.** Retrocede en línea recta 3 s, **siempre a la velocidad base del perfil normal** (aunque vaya en el rápido), y luego sigue con el perfil que llevaba. Se probó una reversa con PID y empeoró: no repetirla. Con el arreglo IR ~15 cm delante del eje, la marcha atrás recta tiende a desviarse; si aun a velocidad normal pierde la línea:
+**Reversa.** Retrocede en línea recta 3 s, **siempre a la velocidad base del perfil normal** (aunque vaya en el rápido, o `velReversa` si se fijó), y luego sigue con el perfil que llevaba. Se probó una reversa con PID y empeoró: no repetirla (es inestable por geometría: el arreglo va delante del eje; solo un giroscopio daría el rumbo). La deriva siempre hacia el mismo lado se corrige en el dashboard con **Reversa: trim extra** (`balanceReversa`: si la parte delantera se va a la derecha, valor positivo; a la izquierda, negativo; probar de 5 en 5) y **Reversa: velocidad** (`velReversa`). Falta probarlo en pista. Si aun así pierde la línea:
 - Medir hacia qué lado se desvía y cuánto.
 - Ajustar la velocidad base del perfil normal o el `balance` (trim).
 - Acortar `ACCION_RETROCESO` solo si el enunciado lo permite (pide 3 s).
@@ -178,7 +178,7 @@ python RaspberryPi5/pruebas/ejecutar_pruebas.py
 | `prueba_calib.py` | Calibración de los sensores exteriores |
 | `prueba_perfiles.py` | Perfiles de velocidad, PWM del giro de calibración y `frenoCurva` |
 | `prueba_polaridad.py` | Polaridad de los sensores exteriores |
-| `prueba_colores.py` | Acciones por color (detener 10 s, cambiar perfil, retroceder recto a velocidad normal) y que no se repita al detenerse sobre una marca |
+| `prueba_colores.py` | Acciones por color (detener 10 s, cambiar perfil, retroceder recto a velocidad normal, con trim y velocidad propios de reversa) y que no se repita al detenerse sobre una marca |
 | `prueba_conteo.py` | Conteo de segmentos rojo, verde y azul (una cuenta por marca, reinicio al ARRANCAR) y rechazo de cambios color-acción con el carrito en marcha |
 | `prueba_referencias.py` | Clasificación por referencias y su guardado |
 | `prueba_margen.py` | Margen de error y confirmación de los colores |

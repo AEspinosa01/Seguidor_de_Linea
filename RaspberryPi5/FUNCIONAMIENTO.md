@@ -388,7 +388,7 @@ Con el carrito en marcha, cuando el sensor de color (sección 6) detecta **ROJO*
 |---|---|
 | `PERFIL` | Cambia entre el perfil normal y el rápido (sección 5.2.1) y sigue la línea sin parar |
 | `DETENER` | Para los motores 10 s (`ACCION_PAUSA`) y luego sigue la línea |
-| `RETROCEDER` | Va marcha atrás en línea recta 3 s (`ACCION_RETROCESO`) **siempre a la velocidad base del perfil normal**, con el balance aplicado, aunque el carrito vaya en el perfil rápido. Al terminar sigue la línea con el perfil que llevaba (rápido o normal) |
+| `RETROCEDER` | Va marcha atrás en línea recta 3 s (`ACCION_RETROCESO`) **siempre a la velocidad base del perfil normal** (o `velReversa` si se fijó), con el balance más `balanceReversa` aplicados, aunque el carrito vaya en el perfil rápido. Sin PID: con el arreglo IR ~15 cm delante del eje, corregir con él en reversa es inestable (ver abajo). Al terminar sigue la línea con el perfil que llevaba (rápido o normal) |
 
 **Asignación antes de cada intento.** El flujo de arranque es **CALIBRAR → INICIAR → elegir acciones → ARRANCAR**:
 
@@ -560,6 +560,8 @@ Parámetros de `/actualizar` (los mismos que antes):
 | `bifConfirm` | Milisegundos que debe durar un hueco débil para contar una Y (30–500, 120 por defecto; sección 5.3b) | Sí |
 | `vMinima` | PWM al acercarse a una bifurcación Y tras ver la marca (30–255, 90 por defecto; sección 5.3c) | Sí |
 | `bifAprox` | Milisegundos máximos a velocidad mínima tras la marca si no llega la Y (500–15000, 3000 por defecto; sección 5.3c) | Sí |
+| `balanceReversa` | Trim extra izquierda/derecha solo al retroceder, se suma a `balance` (−100 a 100, 0 por defecto). Positivo: la rueda izquierda retrocede más y la parte delantera gira a la izquierda | Sí |
+| `velReversa` | PWM al retroceder (0 = la base del perfil normal; 1–255) | Sí |
 | `borrarBifurcaciones` (1) | Pone a cero el contador de bifurcaciones en Y | No |
 | `umbral` | Umbral manual de los sensores analógicos, usado solo mientras no hay calibración | Sí |
 | `kp`, `ki`, `kd` | Constantes del PID | Sí |
@@ -599,6 +601,8 @@ Valores por defecto (primer arranque o archivo borrado), los mismos que tenía l
 | `vMinima` | 90 |
 | `bifConfirm` | 120 (ms) |
 | `bifAprox` | 3000 (ms) |
+| `balanceReversa` | 0 |
+| `velReversa` | 0 (= base del perfil normal) |
 | `umbral` | 2000 |
 | `bNeo` | 255 |
 | `bTCS` | 255 (antes 180) |
@@ -684,7 +688,7 @@ Los parámetros que había guardados en la NVS del ESP32 **no se migran solos**.
 - **Linux no es tiempo real**: la Pi responde a 100 Hz sin problema, pero un pico de carga muy alto podría retrasar alguna orden. El failsafe de 200 ms cubre el peor caso.
 - **El pin INT del TCS** sigue configurado pero sin uso: el sensor se lee por sondeo cada 100 ms.
 - **El color se lee cada 100 ms**: a velocidad alta, una marca de color estrecha puede pasar entre dos lecturas y no detectarse. Si ocurre, haz las marcas más largas o baja `INTERVALO_RGB` en el ESP32 (no menos de unos 30 ms, por el tiempo de integración de 24 ms del TCS34725; requiere reprogramarlo).
-- **Retroceso en línea recta**: RETROCEDER no sigue la línea marcha atrás, así que en una curva el carrito puede salirse de ella.
+- **Retroceso en línea recta**: RETROCEDER no sigue la línea marcha atrás, así que en una curva el carrito puede salirse de ella. Con los sensores delante del eje, la reversa con realimentación del arreglo IR es inestable (cualquier signo y ganancia: un cero en el semiplano derecho en |velocidad|/distancia al eje, ≈ 1,7 1/s, y 5 sensores digitales no dan el rumbo), por eso solo se compensa la deriva constante con `balanceReversa` y `velReversa`; mantener la línea de verdad pediría un giroscopio. Sirve para la deriva siempre hacia el mismo lado, no para zigzag.
 - **Intersecciones con bifurcaciones desactivadas**: las intersecciones simétricas dan error 0, así que el robot sigue recto.
 
 ---
